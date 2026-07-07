@@ -84,6 +84,18 @@ public interface HttpServerResponse extends NettyOutbound, HttpServerInfos {
 	HttpServerResponse header(CharSequence name, CharSequence value);
 
 	/**
+	 * Sets the {@code Accept-Query} response header using the Structured Fields syntax
+	 * defined by RFC 10008.
+	 *
+	 * @param mediaRanges the supported QUERY media ranges, optionally with parameters
+	 * @return this {@link HttpServerResponse}
+	 * @since 1.4.1
+	 */
+	default HttpServerResponse acceptQuery(String... mediaRanges) {
+		return header("Accept-Query", AcceptQueryHeaderCodec.format(mediaRanges));
+	}
+
+	/**
 	 * Sets outbound HTTP headers, replacing any pre-existing value for these headers.
 	 *
 	 * @param headers netty headers map
