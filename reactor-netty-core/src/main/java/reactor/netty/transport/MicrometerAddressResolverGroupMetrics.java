@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2025 VMware, Inc. or its affiliates, All Rights Reserved.
+ * Copyright (c) 2022-2026 VMware, Inc. or its affiliates, All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,16 +24,12 @@ import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future;
 import org.jspecify.annotations.Nullable;
 import reactor.netty.channel.MicrometerChannelMetricsRecorder;
-import reactor.netty.internal.util.MapUtils;
 import reactor.netty.observability.ReactorNettyHandlerContext;
 import reactor.util.context.ContextView;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.List;
-import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 import static reactor.netty.Metrics.ADDRESS_RESOLVER;
@@ -58,14 +54,6 @@ import static reactor.netty.transport.HostnameResolutionObservations.HostnameRes
  * @since 1.1.0
  */
 final class MicrometerAddressResolverGroupMetrics<T extends SocketAddress> extends AddressResolverGroupMetrics<T> {
-
-	static final ConcurrentMap<Integer, MicrometerAddressResolverGroupMetrics<?>> cache = new ConcurrentHashMap<>();
-
-	static MicrometerAddressResolverGroupMetrics<?> getOrCreate(
-			AddressResolverGroup<?> resolverGroup, MicrometerChannelMetricsRecorder recorder) {
-		return MapUtils.computeIfAbsent(cache, Objects.hash(resolverGroup, recorder),
-				key -> new MicrometerAddressResolverGroupMetrics<>(resolverGroup, recorder));
-	}
 
 	MicrometerAddressResolverGroupMetrics(AddressResolverGroup<T> resolverGroup, MicrometerChannelMetricsRecorder recorder) {
 		super(resolverGroup, recorder);

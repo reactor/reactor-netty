@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 VMware, Inc. or its affiliates, All Rights Reserved.
+ * Copyright (c) 2021-2026 VMware, Inc. or its affiliates, All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -281,9 +281,10 @@ class ConnectionPoolTests extends BaseHttpTest {
 		HttpClient localClient1 =
 				client.port(server1.port())
 				      .metrics(true, metricsRecorderSupplier);
-		// Resolver that provides information for the resolution time, works with the metrics recorder
-		assertThat(localClient1.configuration().resolverInternal())
-				.isSameAs(localClient1.configuration().resolverInternal());
+		// The metrics recorder is obtained once, when the metrics are enabled
+		Supplier<? extends ChannelMetricsRecorder> recorder = localClient1.configuration().metricsRecorder();
+		assertThat(recorder).isNotNull();
+		assertThat(recorder.get()).isSameAs(recorder.get());
 		checkResponsesAndChannelsStates("server1-ConnectionPoolTests", localClient1);
 	}
 

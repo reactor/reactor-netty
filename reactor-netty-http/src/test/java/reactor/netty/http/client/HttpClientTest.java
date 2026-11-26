@@ -3444,8 +3444,19 @@ class HttpClientTest extends BaseHttpTest {
 		    .expectComplete()
 		    .verify(Duration.ofSeconds(5));
 
-		assertThat(resolvers.get()).isNotNull();
-		assertThat(resolvers.get().get(0)).isSameAs(resolvers.get().get(1));
+		assertThat(resolvers.get()).isNotNull().hasSize(2);
+		if (enableMetrics) {
+			// The resolver group that records the metrics is created per connect,
+			// it delegates to the default name resolver
+			assertThat(resolvers.get())
+					.allSatisfy(resolver ->
+							assertThat(resolver.getClass().getSimpleName()).isEqualTo("MicrometerAddressResolverGroupMetrics"));
+		}
+		else {
+			assertThat(resolvers.get().get(0))
+					.isSameAs(resolvers.get().get(1))
+					.isInstanceOf(DnsAddressResolverGroup.class);
+		}
 	}
 
 	@Test
@@ -3483,8 +3494,10 @@ class HttpClientTest extends BaseHttpTest {
 					.isInstanceOf(DnsAddressResolverGroup.class);
 
 			assertThat(resolversInternal.get()).isNotNull();
-			assertThat(resolversInternal.get().get(0)).isSameAs(resolversInternal.get().get(1));
-			assertThat(resolversInternal.get().get(0).getClass().getSimpleName()).isEqualTo("MicrometerAddressResolverGroupMetrics");
+			assertThat(resolversInternal.get())
+					.hasSize(2)
+					.allSatisfy(resolver ->
+							assertThat(resolver.getClass().getSimpleName()).isEqualTo("MicrometerAddressResolverGroupMetrics"));
 		}
 		finally {
 			// Closing the executor cleans the AddressResolverGroup internal structures and closes the resolver
