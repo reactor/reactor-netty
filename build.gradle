@@ -121,7 +121,7 @@ ext {
 
 	// Testing
 	brotli4jVersion = '1.24.0'
-	zstdJniVersion = '1.5.7-29'
+	zstdJniVersion = '1.6.0-1'
 	jacksonDatabindVersion = '2.23.0'
 	testAddonVersion = reactorCoreVersion
 	assertJVersion = '3.27.7'
