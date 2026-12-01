@@ -35,10 +35,14 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelId;
 import io.netty.channel.ChannelMetadata;
 import io.netty.channel.ChannelOutboundBuffer;
+import io.netty.channel.ChannelProgressivePromise;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.DefaultChannelConfig;
+import io.netty.channel.DefaultChannelProgressivePromise;
+import io.netty.channel.DefaultChannelPromise;
 import io.netty.channel.EventLoop;
 import io.netty.util.ReferenceCounted;
+import io.netty.util.concurrent.ImmediateEventExecutor;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import org.reactivestreams.Subscription;
@@ -783,6 +787,11 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 		}
 
 		@Override
+		public Channel flush() {
+			return this;
+		}
+
+		@Override
 		public boolean isActive() {
 			return false;
 		}
@@ -808,6 +817,26 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 		}
 
 		@Override
+		public ChannelFuture newFailedFuture(Throwable cause) {
+			return new DefaultChannelPromise(this, ImmediateEventExecutor.INSTANCE).setFailure(cause);
+		}
+
+		@Override
+		public ChannelProgressivePromise newProgressivePromise() {
+			return new DefaultChannelProgressivePromise(this, ImmediateEventExecutor.INSTANCE);
+		}
+
+		@Override
+		public ChannelPromise newPromise() {
+			return new DefaultChannelPromise(this, ImmediateEventExecutor.INSTANCE);
+		}
+
+		@Override
+		public ChannelFuture newSucceededFuture() {
+			return new DefaultChannelPromise(this, ImmediateEventExecutor.INSTANCE).setSuccess();
+		}
+
+		@Override
 		protected AbstractUnsafe newUnsafe() {
 			return new DisposedChannelUnsafe();
 		}
@@ -815,6 +844,29 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 		@Override
 		protected SocketAddress remoteAddress0() {
 			return remoteAddress;
+		}
+
+		@Override
+		public ChannelFuture write(Object msg) {
+			return write(msg, newPromise());
+		}
+
+		@Override
+		public ChannelFuture write(Object msg, ChannelPromise promise) {
+			requireNonNull(promise, "promise");
+			ReactorNetty.safeRelease(msg);
+			promise.tryFailure(new ClosedChannelException());
+			return promise;
+		}
+
+		@Override
+		public ChannelFuture writeAndFlush(Object msg) {
+			return write(msg);
+		}
+
+		@Override
+		public ChannelFuture writeAndFlush(Object msg, ChannelPromise promise) {
+			return write(msg, promise);
 		}
 
 		final class DisposedChannelUnsafe extends AbstractUnsafe {
