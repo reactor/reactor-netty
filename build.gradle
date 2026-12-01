@@ -124,7 +124,7 @@ ext {
 	jacksonDatabindVersion = '2.23.0'
 	testAddonVersion = reactorCoreVersion
 	assertJVersion = '3.27.7'
-	awaitilityVersion = '4.3.0'
+	awaitilityVersion = '4.4.0'
 	hoverflyJavaVersion = '0.19.1'
 	tomcatVersion = '9.0.124'
 	boringSslVersion = '2.0.86.Final'
