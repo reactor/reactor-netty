@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019-2023 VMware, Inc. or its affiliates, All Rights Reserved.
+ * Copyright (c) 2019-2026 VMware, Inc. or its affiliates, All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,7 +21,6 @@ import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.Promise;
 import reactor.netty.channel.ChannelMetricsRecorder;
-import reactor.netty.internal.util.MapUtils;
 import reactor.util.Logger;
 import reactor.util.Loggers;
 
@@ -29,8 +28,6 @@ import java.net.SocketAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 import static reactor.netty.Metrics.ERROR;
@@ -45,12 +42,13 @@ class AddressResolverGroupMetrics<T extends SocketAddress> extends AddressResolv
 
 	private static final Logger log = Loggers.getLogger(AddressResolverGroupMetrics.class);
 
-	static final ConcurrentMap<Integer, AddressResolverGroupMetrics<?>> cache = new ConcurrentHashMap<>();
+	static final AddressResolverGroupMetricsCache<AddressResolverGroupMetrics<?>> cache =
+			new AddressResolverGroupMetricsCache<>();
 
 	static AddressResolverGroupMetrics<?> getOrCreate(
 			AddressResolverGroup<?> resolverGroup, ChannelMetricsRecorder recorder) {
-		return MapUtils.computeIfAbsent(cache, Objects.hash(resolverGroup, recorder),
-				key -> new AddressResolverGroupMetrics<>(resolverGroup, recorder));
+		return cache.getOrCreate(Objects.hash(resolverGroup, recorder),
+				() -> new AddressResolverGroupMetrics<>(resolverGroup, recorder));
 	}
 
 	final AddressResolverGroup<T> resolverGroup;
