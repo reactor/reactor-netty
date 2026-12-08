@@ -127,7 +127,7 @@ ext {
 	awaitilityVersion = '4.4.0'
 	hoverflyJavaVersion = '0.19.1'
 	tomcatVersion = '9.0.124'
-	boringSslVersion = '2.0.86.Final'
+	boringSslVersion = '2.0.87.Final'
 	junitVersion = '5.14.5'
 	junitPlatformLauncherVersion = '1.14.5'
 	mockitoVersion = '4.11.0'
