@@ -21,8 +21,17 @@ import io.netty.resolver.DefaultNameResolver;
 import io.netty.util.concurrent.DefaultEventExecutor;
 import io.netty.util.concurrent.EventExecutor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import reactor.core.publisher.Mono;
+import reactor.netty.Connection;
+import reactor.netty.DisposableServer;
 import reactor.netty.channel.ChannelMetricsRecorder;
 import reactor.netty.channel.MicrometerChannelMetricsRecorder;
+import reactor.netty.resources.ConnectionProvider;
+import reactor.netty.resources.LoopResources;
+import reactor.netty.tcp.TcpClient;
+import reactor.netty.tcp.TcpServer;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -127,6 +136,126 @@ class AddressResolverGroupMetricsCacheTest {
 	}
 
 	@Test
+	void collectedWrapperIsRecreatedForLiveResolverAndRecorder() throws InterruptedException {
+		TestResolverGroup group = new TestResolverGroup();
+		Recorder recorder = new Recorder();
+		WeakReference<?> previous = cachedWrapper(group, recorder);
+		assertCollected(new WeakReference<?>[] {previous});
+		AddressResolverGroupMetrics<?> replacement = AddressResolverGroupMetrics.getOrCreate(group, recorder);
+		DefaultEventExecutor executor = new DefaultEventExecutor();
+		try {
+			assertThat(replacement.resolverGroup).isSameAs(group);
+			assertThat(replacement.recorder).isSameAs(recorder);
+			replacement.getResolver(executor).resolve(InetSocketAddress.createUnresolved("localhost", 80)).sync();
+			assertThat(recorder.recorded.await(5, TimeUnit.SECONDS)).isTrue();
+			assertThat(recorder.resolutions.get()).isEqualTo(1);
+		}
+		finally {
+			replacement.close();
+			group.close();
+			executor.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).sync();
+		}
+	}
+
+	static WeakReference<?> cachedWrapper(TestResolverGroup group, Recorder recorder) {
+		return new WeakReference<>(AddressResolverGroupMetrics.getOrCreate(group, recorder));
+	}
+
+	@ParameterizedTest(name = "Unsubscribed connection, pooled={0}")
+	@ValueSource(booleans = {false, true})
+	void unsubscribedConnectionSurvivesGc(boolean pooled) throws InterruptedException {
+		verifyDeferredConnection(pooled, true);
+	}
+
+	@ParameterizedTest(name = "Abandoned connection, pooled={0}")
+	@ValueSource(booleans = {false, true})
+	void abandonedConnectionCanBeCollected(boolean pooled) throws InterruptedException {
+		verifyDeferredConnection(pooled, false);
+	}
+
+	static void verifyDeferredConnection(boolean pooled, boolean retain) throws InterruptedException {
+		Duration timeout = Duration.ofSeconds(10);
+		LoopResources loops = LoopResources.create("cache-deferred", 1, true);
+		ConnectionProvider provider = pooled ? ConnectionProvider.create("cache-deferred", 1) :
+				ConnectionProvider.newConnection();
+		TestResolverGroup group = new TestResolverGroup();
+		AtomicInteger resolutions = new AtomicInteger();
+		CountDownLatch recorded = new CountDownLatch(1);
+		DisposableServer server = null;
+		Connection connection = null;
+		try {
+			server = TcpServer.create()
+			                  .host("127.0.0.1")
+			                  .port(0)
+			                  .runOn(loops, false)
+			                  .handle((in, out) -> out.sendString(Mono.just("ok")))
+			                  .bindNow(timeout);
+			if (retain) {
+				DeferredConnection pending =
+						deferredConnection(provider, loops, group, server.port(), resolutions, recorded);
+				assertThat(resolutions.get()).as("No resolution before subscription").isZero();
+				assertCollected(new WeakReference<?>[] {pending.gcMarker}, "Independent GC marker");
+				assertThat(isAlive(pending.wrapper)).as("Pending Mono retains its wrapper across GC").isTrue();
+				assertThat(isAlive(pending.recorder)).as("Pending Mono retains its recorder across GC").isTrue();
+				assertThat(resolutions.get()).as("GC does not subscribe to the connection").isZero();
+				connection = pending.connection.block(timeout);
+				assertThat(connection).isNotNull();
+				assertThat(connection.inbound().receive().aggregate().asString().block(timeout)).isEqualTo("ok");
+				assertThat(recorded.await(10, TimeUnit.SECONDS)).isTrue();
+				assertThat(resolutions.get()).as("Resolution metric after GC and subscription").isEqualTo(1);
+			}
+			else {
+				WeakReference<?>[] references =
+						abandonedConnection(provider, loops, group, server.port(), resolutions, recorded);
+				assertCollected(references, "Abandoned Mono and resolver metrics resources");
+				assertThat(resolutions.get()).as("Abandoned Mono was never subscribed").isZero();
+			}
+		}
+		finally {
+			try {
+				if (connection != null) {
+					connection.disposeNow(timeout);
+				}
+				if (server != null) {
+					server.disposeNow(timeout);
+				}
+			}
+			finally {
+				try {
+					provider.disposeLater().block(timeout);
+				}
+				finally {
+					group.close();
+					loops.disposeLater(Duration.ZERO, timeout).block(timeout);
+				}
+			}
+		}
+	}
+
+	static DeferredConnection deferredConnection(ConnectionProvider provider, LoopResources loops,
+			TestResolverGroup group, int port, AtomicInteger resolutions, CountDownLatch recorded) {
+		Recorder recorder = new Recorder(resolutions, recorded);
+		TcpClient client = TcpClient.create(provider)
+				.runOn(loops, false)
+				.resolver(group)
+				.remoteAddress(() -> InetSocketAddress.createUnresolved("localhost", port))
+				.metrics(true, () -> recorder);
+		AddressResolverGroup<?> wrapper = client.configuration().resolverInternal();
+		return new DeferredConnection(client.connect(), new WeakReference<>(wrapper), new WeakReference<>(recorder),
+				new WeakReference<>(new Object()));
+	}
+
+	static WeakReference<?>[] abandonedConnection(ConnectionProvider provider, LoopResources loops,
+			TestResolverGroup group, int port, AtomicInteger resolutions, CountDownLatch recorded) {
+		DeferredConnection pending = deferredConnection(provider, loops, group, port, resolutions, recorded);
+		return new WeakReference<?>[] {new WeakReference<>(pending.connection), pending.wrapper, pending.recorder};
+	}
+
+	static boolean isAlive(WeakReference<?> reference) {
+		return reference.get() != null;
+	}
+
+	@Test
 	void staleEntryIsRemovedOnSubsequentLookup() throws Exception {
 		AddressResolverGroupMetricsCache<AddressResolverGroupMetrics<?>> local = new AddressResolverGroupMetricsCache<>();
 		TestResolverGroup groupA = new TestResolverGroup();
@@ -219,6 +348,10 @@ class AddressResolverGroupMetricsCacheTest {
 	}
 
 	static void assertCollected(WeakReference<?>[] references) throws InterruptedException {
+		assertCollected(references, "Static cache must not retain released resolver metrics resources");
+	}
+
+	static void assertCollected(WeakReference<?>[] references, String description) throws InterruptedException {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
 		do {
 			System.gc();
@@ -233,9 +366,22 @@ class AddressResolverGroupMetricsCacheTest {
 		}
 		while (System.nanoTime() < deadline);
 		for (WeakReference<?> reference : references) {
-			assertThat(reference.get())
-					.as("Static cache must not retain released resolver metrics resources")
-					.isNull();
+			assertThat(reference.get()).as(description).isNull();
+		}
+	}
+
+	static final class DeferredConnection {
+		final Mono<? extends Connection> connection;
+		final WeakReference<?> wrapper;
+		final WeakReference<?> recorder;
+		final WeakReference<?> gcMarker;
+
+		DeferredConnection(Mono<? extends Connection> connection, WeakReference<?> wrapper,
+				WeakReference<?> recorder, WeakReference<?> gcMarker) {
+			this.connection = connection;
+			this.wrapper = wrapper;
+			this.recorder = recorder;
+			this.gcMarker = gcMarker;
 		}
 	}
 
@@ -247,8 +393,17 @@ class AddressResolverGroupMetricsCacheTest {
 	}
 
 	static final class Recorder implements ChannelMetricsRecorder {
-		final AtomicInteger resolutions = new AtomicInteger();
-		final CountDownLatch recorded = new CountDownLatch(1);
+		final AtomicInteger resolutions;
+		final CountDownLatch recorded;
+
+		Recorder() {
+			this(new AtomicInteger(), new CountDownLatch(1));
+		}
+
+		Recorder(AtomicInteger resolutions, CountDownLatch recorded) {
+			this.resolutions = resolutions;
+			this.recorded = recorded;
+		}
 
 		@Override
 		public void recordDataReceived(SocketAddress address, long bytes) { }
