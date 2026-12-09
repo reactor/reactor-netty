@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011-2023 VMware, Inc. or its affiliates, All Rights Reserved.
+ * Copyright (c) 2011-2026 VMware, Inc. or its affiliates, All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -43,9 +43,13 @@ import reactor.core.publisher.Mono;
 
 /**
  * An outbound-traffic API delegating to an underlying {@link Channel}.
- * <p>Note: With HTTP, chaining multiple send operations is discouraged and will not work as expected
- * when send involves scalar or mono publishers. For instance {@code send(flux).send(mono)}
- * or {@code send(flux).sendObject(message)} will ignore {@code send(flux)}.
+ * <p>Note: With HTTP, use one send operation per message and return it from the handler.
+ * Chaining send operations, for instance {@code send(mono).send(flux)}, {@code send(flux).sendObject(message)}
+ * or {@code send(flux).then(send(mono))}, is discouraged and will not work as expected
+ * when send involves scalar or mono publishers.
+ * With HTTP server, scalar or mono publishers and {@code sendObject(message)} with a {@link ByteBuf}
+ * are sent as a full response. The returned {@link NettyOutbound} completes when the response
+ * is handed to Netty, it does not wait for the write to complete.
  * This is an anticipation of an API simplification moving forward next versions where
  * send will not return {@link NettyOutbound} anymore.</p>
  *
