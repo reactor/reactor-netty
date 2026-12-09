@@ -75,12 +75,14 @@ final class MonoSendMany<I, O> extends MonoSend<I, O> implements Scannable {
 
 	static MonoSendMany<ByteBuf, ByteBuf> byteBufSource(Publisher<? extends ByteBuf> source,
 			ChannelOperations<?, ?> ops,
+			ChannelHandlerContext ctx,
 			Predicate<ByteBuf> predicate) {
-		return new MonoSendMany<>(source, ops, predicate, TRANSFORMATION_FUNCTION_BB, CONSUMER_NOCHECK_CLEANUP, SIZE_OF_BB);
+		return new MonoSendMany<>(source, ops, ctx, predicate, TRANSFORMATION_FUNCTION_BB, CONSUMER_NOCHECK_CLEANUP, SIZE_OF_BB);
 	}
 
-	static MonoSendMany<?, ?> objectSource(Publisher<?> source, ChannelOperations<?, ?> ops, Predicate<Object> predicate) {
-		return new MonoSendMany<>(source, ops, predicate, TRANSFORMATION_FUNCTION, CONSUMER_NOCHECK_CLEANUP, SIZE_OF);
+	static MonoSendMany<?, ?> objectSource(Publisher<?> source, ChannelOperations<?, ?> ops, ChannelHandlerContext ctx,
+			Predicate<Object> predicate) {
+		return new MonoSendMany<>(source, ops, ctx, predicate, TRANSFORMATION_FUNCTION, CONSUMER_NOCHECK_CLEANUP, SIZE_OF);
 	}
 
 	final Publisher<? extends I> source;
@@ -89,11 +91,12 @@ final class MonoSendMany<I, O> extends MonoSend<I, O> implements Scannable {
 
 	MonoSendMany(Publisher<? extends I> source,
 			ChannelOperations<?, ?> ops,
+			ChannelHandlerContext ctx,
 			Predicate<I> predicate,
 			Function<? super I, ? extends @Nullable O> transformer,
 			Consumer<? super I> sourceCleanup,
 			ToIntFunction<O> sizeOf) {
-		super(ops.channel(), transformer, sourceCleanup, sizeOf);
+		super(ctx, transformer, sourceCleanup, sizeOf);
 		this.source = Objects.requireNonNull(source, "source publisher cannot be null");
 		this.predicate = Objects.requireNonNull(predicate, "predicate cannot be null");
 		this.ops = ops;
