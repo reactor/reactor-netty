@@ -642,6 +642,11 @@ public abstract class HttpServer extends ServerTransport<HttpServer, HttpServerC
 
 	/**
 	 * Attach an I/O handler to react on a connected client.
+	 * <p>The server subscribes to the returned {@link Publisher} and the response is complete
+	 * when it completes. The send operations must be part of the returned {@link Publisher},
+	 * for instance {@code (req, res) -> res.sendString(Mono.just("Hello"))}.
+	 * Subscribing to the send operations in the handler and returning another {@link Publisher},
+	 * for instance {@link Mono#never()}, is not supported.</p>
 	 *
 	 * @param handler an I/O handler that can dispose underlying connection when {@link
 	 * Publisher} terminates. Only the first registered handler will subscribe to the
