@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019-2023 VMware, Inc. or its affiliates, All Rights Reserved.
+ * Copyright (c) 2019-2026 VMware, Inc. or its affiliates, All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,16 +21,12 @@ import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.Promise;
 import reactor.netty.channel.ChannelMetricsRecorder;
-import reactor.netty.internal.util.MapUtils;
 import reactor.util.Logger;
 import reactor.util.Loggers;
 
 import java.net.SocketAddress;
 import java.time.Duration;
 import java.util.List;
-import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
 import static reactor.netty.Metrics.ERROR;
@@ -45,14 +41,6 @@ class AddressResolverGroupMetrics<T extends SocketAddress> extends AddressResolv
 
 	private static final Logger log = Loggers.getLogger(AddressResolverGroupMetrics.class);
 
-	static final ConcurrentMap<Integer, AddressResolverGroupMetrics<?>> cache = new ConcurrentHashMap<>();
-
-	static AddressResolverGroupMetrics<?> getOrCreate(
-			AddressResolverGroup<?> resolverGroup, ChannelMetricsRecorder recorder) {
-		return MapUtils.computeIfAbsent(cache, Objects.hash(resolverGroup, recorder),
-				key -> new AddressResolverGroupMetrics<>(resolverGroup, recorder));
-	}
-
 	final AddressResolverGroup<T> resolverGroup;
 
 	final ChannelMetricsRecorder recorder;
@@ -60,6 +48,20 @@ class AddressResolverGroupMetrics<T extends SocketAddress> extends AddressResolv
 	AddressResolverGroupMetrics(AddressResolverGroup<T> resolverGroup, ChannelMetricsRecorder recorder) {
 		this.resolverGroup = resolverGroup;
 		this.recorder = recorder;
+	}
+
+	/**
+	 * Returns a new resolver that records metrics and delegates to the resolver of {@link #resolverGroup}.
+	 * {@link #resolverGroup} already keeps one resolver per executor and closes it when the executor terminates.
+	 * This group does not keep resolvers and does not add listeners to the executor, so the event loop
+	 * does not hold references to this group and its {@link #recorder}.
+	 *
+	 * @param executor the {@link EventExecutor} which is used for the resolution
+	 * @return a new resolver that records metrics
+	 */
+	@Override
+	public AddressResolver<T> getResolver(EventExecutor executor) {
+		return newResolver(executor);
 	}
 
 	@Override
