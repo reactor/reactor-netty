@@ -38,6 +38,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.ByteBufHolder;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler;
@@ -577,7 +578,13 @@ class HttpClientOperations extends HttpOperations<NettyInbound, NettyOutbound>
 				sourceInput,
 				s -> {
 					if (!hasSentBody()) {
-						return FutureMono.from(channel().writeAndFlush(mappedInput.apply(this, s)));
+						// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+						Channel channel = channel();
+						if (!channel.isActive()) {
+							// The connection is closed or terminated, there is nothing to send
+							return Mono.empty();
+						}
+						return FutureMono.from(channel.writeAndFlush(mappedInput.apply(this, s)));
 					}
 					else {
 						if (log.isDebugEnabled()) {
