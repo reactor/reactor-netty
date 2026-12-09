@@ -42,7 +42,7 @@ abstract class MonoSend<I, O> extends Mono<Void> {
 	final Consumer<? super I>              sourceCleanup;
 	final ToIntFunction<? super O>         sizeOf; //FIXME use MessageSizeEstimator ?
 
-	MonoSend(Channel channel,
+	MonoSend(ChannelHandlerContext ctx,
 			Function<? super I, ? extends @Nullable O> transformer,
 			Consumer<? super I> sourceCleanup,
 			ToIntFunction<? super O> sizeOf) {
@@ -50,8 +50,7 @@ abstract class MonoSend<I, O> extends Mono<Void> {
 		this.sourceCleanup = Objects.requireNonNull(sourceCleanup, "source cleanup handler cannot be null");
 		this.sizeOf = Objects.requireNonNull(sizeOf, "message size mapper cannot be null");
 
-		this.ctx = Objects.requireNonNull(channel.pipeline().lastContext(),
-				"reactiveBridge is not installed");
+		this.ctx = Objects.requireNonNull(ctx, "reactiveBridge is not installed");
 	}
 
 	@SuppressWarnings("unchecked")

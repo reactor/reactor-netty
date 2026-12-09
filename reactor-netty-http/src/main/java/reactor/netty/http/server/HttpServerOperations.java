@@ -753,9 +753,11 @@ class HttpServerOperations extends HttpOperations<HttpServerRequest, HttpServerR
 
 		return FutureMono.deferFuture(() -> {
 			if (!hasSentHeaders()) {
-				if (!channel().isActive()) {
+				// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+				Channel channel = channel();
+				if (!channel.isActive()) {
 					// The connection is closed or terminated, there is nothing to send
-					return channel().newSucceededFuture();
+					return channel.newSucceededFuture();
 				}
 
 				beforeMarkSentHeaders();
@@ -774,10 +776,10 @@ class HttpServerOperations extends HttpOperations<HttpServerRequest, HttpServerR
 				afterMarkSentHeaders();
 
 				if (!last) {
-					return markSentHeaders() ? channel().writeAndFlush(msg) : channel().newSucceededFuture();
+					return markSentHeaders() ? channel.writeAndFlush(msg) : channel.newSucceededFuture();
 				}
 				else {
-					return markSentHeaderAndBody() ? channel().writeAndFlush(msg) : channel().newSucceededFuture();
+					return markSentHeaderAndBody() ? channel.writeAndFlush(msg) : channel.newSucceededFuture();
 				}
 			}
 			else {
@@ -1043,20 +1045,29 @@ class HttpServerOperations extends HttpOperations<HttpServerRequest, HttpServerR
 			return;
 		}
 
+		// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+		Channel channel = channel();
+		if (!channel.isActive()) {
+			// The connection is closed or terminated, there is nothing to send,
+			// terminate() is invoked on the event loop when the channel becomes inactive
+			releaseFullHttpResponseIfNotSent();
+			return;
+		}
+
 		final ChannelFuture f;
 		if (log.isDebugEnabled()) {
-			log.debug(format(channel(), "Last HTTP response frame"));
+			log.debug(format(channel, "Last HTTP response frame"));
 		}
 		if (markSentHeaderAndBody()) {
 			if (log.isDebugEnabled()) {
-				log.debug(format(channel(), "Headers are not sent before onComplete()."));
+				log.debug(format(channel, "Headers are not sent before onComplete()."));
 			}
 
-			f = channel().writeAndFlush(fullHttpResponse != null ? fullHttpResponse : newFullBodyMessage(EMPTY_BUFFER));
+			f = channel.writeAndFlush(fullHttpResponse != null ? fullHttpResponse : newFullBodyMessage(EMPTY_BUFFER));
 		}
 		else if (markSentBody()) {
 			HttpHeaders trailerHeaders = prepareTrailerHeaders();
-			f = channel().writeAndFlush(trailerHeaders != null && !trailerHeaders.isEmpty() ?
+			f = channel.writeAndFlush(trailerHeaders != null && !trailerHeaders.isEmpty() ?
 					new DefaultLastHttpContent(Unpooled.buffer(0), trailerHeaders) :
 					EMPTY_LAST_CONTENT);
 		}

@@ -309,35 +309,61 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 	@Override
 	public NettyOutbound send(Publisher<? extends ByteBuf> dataStream, Predicate<ByteBuf> predicate) {
 		requireNonNull(predicate, "predicate");
-		if (!channel().isActive()) {
-			return then(Mono.error(AbortedException.beforeSend()));
-		}
-		if (dataStream instanceof Mono) {
-			return then(((Mono<?>) dataStream).flatMap(m -> FutureMono.from(channel().writeAndFlush(m)))
-			                                 .doOnDiscard(ByteBuf.class, ByteBuf::release));
-		}
-		return then(MonoSendMany.byteBufSource(dataStream, this, predicate));
-	}
-
-	@Override
-	public NettyOutbound sendObject(Publisher<?> dataStream, Predicate<Object> predicate) {
-		requireNonNull(predicate, "predicate");
-		if (!channel().isActive()) {
+		// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+		Channel channel = channel();
+		if (!channel.isActive()) {
 			return then(Mono.error(AbortedException.beforeSend()));
 		}
 		if (dataStream instanceof Mono) {
 			return then(((Mono<?>) dataStream)
 					.flatMap(m -> {
-						if (!channel().isActive()) {
+						// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+						Channel currentChannel = channel();
+						if (!currentChannel.isActive()) {
 							// The connection is closed or terminated, there is nothing to send
 							ReactorNetty.safeRelease(m);
 							return Mono.empty();
 						}
-						return FutureMono.from(channel().writeAndFlush(m));
+						return FutureMono.from(currentChannel.writeAndFlush(m));
+					})
+					.doOnDiscard(ByteBuf.class, ByteBuf::release));
+		}
+		ChannelHandlerContext ctx = channel.pipeline().lastContext();
+		if (ctx == null) {
+			// The channel has been closed and its pipeline destroyed after the check above
+			return then(Mono.error(AbortedException.beforeSend()));
+		}
+		return then(MonoSendMany.byteBufSource(dataStream, this, ctx, predicate));
+	}
+
+	@Override
+	public NettyOutbound sendObject(Publisher<?> dataStream, Predicate<Object> predicate) {
+		requireNonNull(predicate, "predicate");
+		// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+		Channel channel = channel();
+		if (!channel.isActive()) {
+			return then(Mono.error(AbortedException.beforeSend()));
+		}
+		if (dataStream instanceof Mono) {
+			return then(((Mono<?>) dataStream)
+					.flatMap(m -> {
+						// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+						Channel currentChannel = channel();
+						if (!currentChannel.isActive()) {
+							// The connection is closed or terminated, there is nothing to send
+							ReactorNetty.safeRelease(m);
+							return Mono.empty();
+						}
+						return FutureMono.from(currentChannel.writeAndFlush(m));
 					})
 					.doOnDiscard(ReferenceCounted.class, ReferenceCounted::release));
 		}
-		return then(MonoSendMany.objectSource(dataStream, this, predicate));
+		ChannelHandlerContext ctx = channel.pipeline().lastContext();
+		if (ctx == null) {
+			// The channel has been closed and its pipeline destroyed after the check above
+			return then(Mono.error(AbortedException.beforeSend()));
+		}
+		return then(MonoSendMany.objectSource(dataStream, this, ctx, predicate));
 	}
 
 	@Override
@@ -347,12 +373,14 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 			return then(Mono.error(AbortedException.beforeSend()));
 		}
 		return then(FutureMono.deferFuture(() -> {
-			if (!channel().isActive()) {
+			// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+			Channel channel = channel();
+			if (!channel.isActive()) {
 				// The connection is closed or terminated, there is nothing to send
 				ReactorNetty.safeRelease(message);
-				return channel().newSucceededFuture();
+				return channel.newSucceededFuture();
 			}
-			return channel().writeAndFlush(message);
+			return channel.writeAndFlush(message);
 		}), () -> ReactorNetty.safeRelease(message));
 	}
 
@@ -366,8 +394,15 @@ public class ChannelOperations<INBOUND extends NettyInbound, OUTBOUND extends Ne
 
 		return then(Mono.using(
 				sourceInput,
-				s -> FutureMono.from(connection.channel()
-				                               .writeAndFlush(mappedInput.apply(this, s))),
+				s -> {
+					// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+					Channel channel = channel();
+					if (!channel.isActive()) {
+						// The connection is closed or terminated, there is nothing to send
+						return Mono.empty();
+					}
+					return FutureMono.from(channel.writeAndFlush(mappedInput.apply(this, s)));
+				},
 				sourceCleanup)
 		);
 	}

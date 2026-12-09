@@ -98,7 +98,7 @@ class MonoSendManyTest {
 			source = source.doOnRequest(requests::add);
 		}
 		Mono<Void> send = MonoSendMany.byteBufSource(source,
-				ops(channel), b -> flushOnEach);
+				ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 		try {
 			StepVerifier.create(send)
 			            .consumeSubscriptionWith(s -> assertThat(((MonoSendMany.SendManyInner<?, ?>) s).sourceMode)
@@ -167,7 +167,7 @@ class MonoSendManyTest {
 		AtomicBoolean completed = new AtomicBoolean();
 		AtomicReference<Throwable> error = new AtomicReference<>();
 		BaseSubscriber<Void> subscriber = MonoSendMany.byteBufSource(mode.source.apply(buffers),
-				ops(channel), b -> flushOnEach).subscribeWith(new BaseSubscriber<Void>() {
+				ops(channel), channel.pipeline().lastContext(), b -> flushOnEach).subscribeWith(new BaseSubscriber<Void>() {
 			@Override
 			protected void hookOnComplete() {
 				completed.set(true);
@@ -234,7 +234,7 @@ class MonoSendManyTest {
 			}
 		}
 		AtomicBoolean flushMarker = new AtomicBoolean();
-		Mono<Void> send = new MonoSendMany<>(mode.source.apply(buffers), ops(channel),
+		Mono<Void> send = new MonoSendMany<>(mode.source.apply(buffers), ops(channel), channel.pipeline().lastContext(),
 				b -> flushOnEach || flushMarker.get(),
 				b -> {
 					flushMarker.set(false);
@@ -265,7 +265,7 @@ class MonoSendManyTest {
 		EmbeddedChannel channel = new EmbeddedChannel(new WriteTimeoutHandler(1), new ChannelHandlerAdapter() {});
 
 		Flux<String> flux = Flux.range(0, 257).map(count -> count + "");
-		Mono<Void> m = MonoSendMany.objectSource(flux, ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(flux, ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		StepVerifier.create(m)
 		            .then(() -> {
@@ -283,7 +283,7 @@ class MonoSendManyTest {
 		//use an extra handler
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 
-		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}), ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		StepVerifier.create(m)
@@ -305,7 +305,7 @@ class MonoSendManyTest {
 		//use an extra handler
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 
-		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).limitRate(10), ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).limitRate(10), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		StepVerifier.create(m)
@@ -327,7 +327,7 @@ class MonoSendManyTest {
 		//use an extra handler
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 
-		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).concatWith(Mono.error(new Exception("boo"))).limitRate(10), ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).concatWith(Mono.error(new Exception("boo"))).limitRate(10), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		StepVerifier.create(m)
@@ -349,7 +349,7 @@ class MonoSendManyTest {
 		//use an extra handler
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 
-		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).concatWith(Mono.never()), ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(Flux.fromArray(new String[]{"test", "test2"}).concatWith(Mono.never()), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		StepVerifier.create(m)
@@ -368,7 +368,7 @@ class MonoSendManyTest {
 		//use an extra handler
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 
-		Mono<Void> m = MonoSendMany.objectSource(Mono.error(new Exception("boo")), ops(channel), b -> flushOnEach);
+		Mono<Void> m = MonoSendMany.objectSource(Mono.error(new Exception("boo")), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		StepVerifier.create(m)
@@ -392,7 +392,7 @@ class MonoSendManyTest {
 			TestPublisher<ByteBuf> source = TestPublisher.createNoncompliant(TestPublisher.Violation.DEFER_CANCELLATION);
 
 			IdentityHashMap<ReferenceCounted, Object> discarded = new IdentityHashMap<>();
-			MonoSendMany<ByteBuf, ByteBuf> m = MonoSendMany.byteBufSource(source, ops(channel), b -> flushOnEach);
+			MonoSendMany<ByteBuf, ByteBuf> m = MonoSendMany.byteBufSource(source, ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 			BaseSubscriber<Void> testSubscriber = m
 				.doOnDiscard(ReferenceCounted.class, v -> discarded.put(v, null))
 				.subscribeWith(new BaseSubscriber<Void>() {});
@@ -434,7 +434,7 @@ class MonoSendManyTest {
 			EmbeddedChannel channel = new EmbeddedChannel(true, true, new ChannelHandlerAdapter() {});
 
 			Sinks.Many<ByteBuf> source = Sinks.many().unicast().onBackpressureBuffer();
-			MonoSendMany<ByteBuf, ByteBuf> m = MonoSendMany.byteBufSource(source.asFlux(), ops(channel), b -> flushOnEach);
+			MonoSendMany<ByteBuf, ByteBuf> m = MonoSendMany.byteBufSource(source.asFlux(), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 			BaseSubscriber<Void> testSubscriber = m
 					.doOnDiscard(ReferenceCounted.class, discarded::add)
 					.subscribeWith(new BaseSubscriber<Void>() {});
@@ -533,7 +533,7 @@ class MonoSendManyTest {
 					public void onComplete() {
 						downstream.onComplete();
 					}
-				})), ops(channel), b -> flushOnEach);
+				})), ops(channel), channel.pipeline().lastContext(), b -> flushOnEach);
 		m.subscribe();
 		Queue<Object> messages = channel.outboundMessages();
 
@@ -550,7 +550,7 @@ class MonoSendManyTest {
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 		ByteBuf[] buffers = buffers();
 
-		Mono<Void> m = MonoSendMany.byteBufSource(mode.source.apply(buffers), ops(channel), b -> false);
+		Mono<Void> m = MonoSendMany.byteBufSource(mode.source.apply(buffers), ops(channel), channel.pipeline().lastContext(), b -> false);
 		assertThat(channel.close().isSuccess()).isTrue();
 
 		StepVerifier.create(m)
@@ -568,7 +568,7 @@ class MonoSendManyTest {
 		EmbeddedChannel channel = new EmbeddedChannel(new ChannelHandlerAdapter() {});
 		ByteBuf[] buffers = buffers();
 
-		Mono<Void> m = MonoSendMany.byteBufSource(mode.source.apply(buffers), ops(channel), b -> false);
+		Mono<Void> m = MonoSendMany.byteBufSource(mode.source.apply(buffers), ops(channel), channel.pipeline().lastContext(), b -> false);
 
 		List<WeakReference<Subscription>> _w = new ArrayList<>(1);
 		m.subscribe(new BaseSubscriber<Void>() {

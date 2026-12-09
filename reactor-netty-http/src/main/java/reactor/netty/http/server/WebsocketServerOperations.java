@@ -313,9 +313,11 @@ class WebsocketServerOperations extends HttpServerOperations
 		if (CLOSE_SENT.get(this) == 0) {
 			// The frame is created on subscribe, so that there is nothing to release when the Mono is not subscribed
 			return FutureMono.deferFuture(() -> {
-				if (!channel().isActive()) {
+				// Read the channel once, terminate() might replace it concurrently with a channel without an event loop
+				Channel channel = channel();
+				if (!channel.isActive()) {
 					// The connection is closed or terminated, there is nothing to send
-					return channel().newSucceededFuture();
+					return channel.newSucceededFuture();
 				}
 				if (CLOSE_SENT.getAndSet(this, 1) == 0) {
 					CloseWebSocketFrame frame = frameSupplier.get();
@@ -325,10 +327,10 @@ class WebsocketServerOperations extends HttpServerOperations
 					// Evaluated EmitResult: FAIL_TERMINATED, FAIL_OVERFLOW, FAIL_CANCELLED, FAIL_NON_SERIALIZED
 					// FAIL_ZERO_SUBSCRIBER
 					onCloseState.tryEmitValue(new WebSocketCloseStatus(frame.statusCode(), frame.reasonText()));
-					return channel().writeAndFlush(frame)
-					                .addListener(ChannelFutureListener.CLOSE);
+					return channel.writeAndFlush(frame)
+					              .addListener(ChannelFutureListener.CLOSE);
 				}
-				return channel().newSucceededFuture();
+				return channel.newSucceededFuture();
 			});
 		}
 		return Mono.empty();
