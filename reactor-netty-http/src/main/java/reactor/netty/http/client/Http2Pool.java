@@ -822,6 +822,8 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 
 		long pendingAcquireStart;
 
+		// cancelled by the subscriber or timed out, as opposed to the AtomicBoolean flag which is also set once delivered or failed
+		volatile boolean cancelled;
 		volatile Disposable timeoutTask;
 		static final AtomicReferenceFieldUpdater<Borrower, Disposable> TIMEOUT_TASK =
 				AtomicReferenceFieldUpdater.newUpdater(Borrower.class, Disposable.class, "timeoutTask");
@@ -835,6 +837,7 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 
 		@Override
 		public void cancel() {
+			cancelled = true;
 			stopPendingCountdown(true); // this is not failure, the subscription was canceled
 			if (compareAndSet(false, true)) {
 				pool.cancelAcquire(this);
@@ -856,6 +859,7 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 		public void run() {
 			if (compareAndSet(false, true)) {
 				// this is failure, a timeout was observed
+				cancelled = true;
 				stopPendingCountdown(false);
 				pool.cancelAcquire(Http2Pool.Borrower.this);
 				actual.onError(new PoolAcquireTimeoutException(acquireTimeout));
@@ -866,7 +870,10 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 		@SuppressWarnings({"rawtypes", "ReferenceEquality"})
 		public @Nullable Object scanUnsafe(Attr key) {
 			if (key == Attr.CANCELLED) {
-				return get();
+				return cancelled;
+			}
+			if (key == Attr.TERMINATED) {
+				return get() && !cancelled;
 			}
 			if (key == Attr.REQUESTED_FROM_DOWNSTREAM) {
 				return 1;
@@ -880,7 +887,10 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 
 		@Override
 		public String toString() {
-			return get() ? "Borrower(cancelled)" : "Borrower";
+			if (cancelled) {
+				return "Borrower(cancelled)";
+			}
+			return get() ? "Borrower(terminated)" : "Borrower";
 		}
 
 		void deliver(Http2PooledRef poolSlot) {
@@ -913,7 +923,9 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 					poolSlot.slot.deactivate();
 				}
 			}
-			if (get()) {
+			// Claim the borrower atomically, like run() does: the pending acquire timer may
+			// already be running on another thread, and stopPendingCountdown can't stop it.
+			if (!compareAndSet(false, true)) {
 				//CANCELLED or timeout reached
 				poolSlot.invalidate().subscribe(aVoid -> {}, e -> Operators.onErrorDropped(e, Context.empty()));
 			}
@@ -925,7 +937,7 @@ class Http2Pool implements InstrumentedPool<Connection>, InstrumentedPool.PoolMe
 
 		void fail(Throwable error) {
 			stopPendingCountdown(false);
-			if (!get()) {
+			if (compareAndSet(false, true)) {
 				actual.onError(error);
 			}
 		}
