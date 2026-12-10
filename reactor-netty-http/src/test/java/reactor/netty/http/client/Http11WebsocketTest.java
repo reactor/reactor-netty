@@ -396,7 +396,8 @@ class Http11WebsocketTest extends WebsocketTest {
 			SslProvider.@Nullable ProtocolSslContextSpec serverCtx, SslProvider.@Nullable ProtocolSslContextSpec clientCtx) {
 		WebsocketServerSpec websocketServerSpec = WebsocketServerSpec.builder().compress(true).build();
 
-		HttpServer httpServer = createServer().protocol(serverProtocols);
+		// Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+		HttpServer httpServer = createServer().host("localhost").protocol(serverProtocols);
 		if (serverCtx != null) {
 			httpServer = httpServer.secure(spec -> spec.sslContext(serverCtx));
 		}
@@ -416,7 +417,8 @@ class Http11WebsocketTest extends WebsocketTest {
 		httpClient.websocket(webSocketClientSpec)
 		          .handle((in, out) -> {
 		              responseHeaders.set(in.headers().getAll(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
-		              return out.sendClose();
+		              // The server closes the connection after sending the message, do not race it with a client close
+		              return in.receive().then();
 		          })
 		          .then()
 		          .block(Duration.ofSeconds(5));
@@ -442,7 +444,8 @@ class Http11WebsocketTest extends WebsocketTest {
 
 	@Test
 	void testInvalidWebsocketRequestSubscribeAfterTerminateWithMetrics() throws Exception {
-		doTestInvalidWebsocketRequestSubscribeAfterTerminate(createServer().metrics(true, Function.identity()),
+		// Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+		doTestInvalidWebsocketRequestSubscribeAfterTerminate(createServer().host("localhost").metrics(true, Function.identity()),
 				createClient(() -> disposableServer.address()));
 	}
 
