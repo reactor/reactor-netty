@@ -196,6 +196,8 @@ class HttpClientTest extends BaseHttpTest {
 		AtomicReference<ChannelOperations<?, ?>> opsARef = new AtomicReference<>();
 
 		disposableServer = createServer()
+				// Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+				.host("localhost")
 				.handle((req, res) -> res.sendString(Mono.just("OK").delayElement(Duration.ofMillis(200))))
 				.bindNow();
 
@@ -2709,6 +2711,8 @@ class HttpClientTest extends BaseHttpTest {
 
 		disposableServer =
 				createServer()
+				        // Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+				        .host("localhost")
 				        .protocol(HttpProtocol.H2)
 				        .secure(spec -> spec.sslContext(serverCtx))
 				        .http2Settings(setting -> setting.maxConcurrentStreams(2))
@@ -3986,6 +3990,8 @@ class HttpClientTest extends BaseHttpTest {
 			boolean expectError) {
 		disposableServer =
 				createServer()
+				        // Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+				        .host("localhost")
 				        .handle((in, out) -> out.sendString(Mono.just("testSelectedIps")))
 				        .bindNow();
 

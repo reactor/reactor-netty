@@ -288,19 +288,19 @@ class HttpMetricsHandlerTests extends BaseHttpTest {
 
 		InetSocketAddress sa = (InetSocketAddress) serverAddress.get();
 
-		int[] numWrites = new int[]{14, 25};
-		int[] bytesWrite = new int[]{160, 243};
+		int[] numWrites = new int[]{8, 13};
+		int[] bytesWrite = new int[]{139, 195};
 		int connIndex = 1;
 		if ((serverProtocols.length == 1 && serverProtocols[0] == HttpProtocol.HTTP11) ||
 				(clientProtocols.length == 1 && clientProtocols[0] == HttpProtocol.HTTP11)) {
-			numWrites = new int[]{14, 28};
-			bytesWrite = new int[]{151, 310};
+			numWrites = new int[]{5, 10};
+			bytesWrite = new int[]{136, 280};
 			connIndex = 2;
 		}
 		else if (clientProtocols.length == 2 &&
 				Arrays.equals(clientProtocols, new HttpProtocol[]{HttpProtocol.H2C, HttpProtocol.HTTP11})) {
-			numWrites = new int[]{17, 28};
-			bytesWrite = new int[]{315, 435};
+			numWrites = new int[]{9, 14};
+			bytesWrite = new int[]{315, 412};
 		}
 
 		checkExpectationsExisting("/1", sa.getHostString() + ":" + sa.getPort(), 1, serverCtx != null,
@@ -500,15 +500,16 @@ class HttpMetricsHandlerTests extends BaseHttpTest {
 
 		InetSocketAddress sa = (InetSocketAddress) serverAddress.get();
 
-		int numWrites = 14;
-		int bytesWrite = 160;
+		int numWrites = 8;
+		int bytesWrite = 139;
 		if ((serverProtocols.length == 1 && serverProtocols[0] == HttpProtocol.HTTP11) ||
 				(clientProtocols.length == 1 && clientProtocols[0] == HttpProtocol.HTTP11)) {
-			bytesWrite = 151;
+			numWrites = 5;
+			bytesWrite = 136;
 		}
 		else if (clientProtocols.length == 2 &&
 				Arrays.equals(clientProtocols, new HttpProtocol[]{HttpProtocol.H2C, HttpProtocol.HTTP11})) {
-			numWrites = 17;
+			numWrites = 9;
 			bytesWrite = 315;
 		}
 
@@ -564,15 +565,16 @@ class HttpMetricsHandlerTests extends BaseHttpTest {
 
 		InetSocketAddress sa = (InetSocketAddress) serverAddress.get();
 
-		int[] numWrites = new int[]{14, 28};
-		int[] bytesWrite = new int[]{160, 320};
+		int[] numWrites = new int[]{8, 16};
+		int[] bytesWrite = new int[]{139, 278};
 		if ((serverProtocols.length == 1 && serverProtocols[0] == HttpProtocol.HTTP11) ||
 				(clientProtocols.length == 1 && clientProtocols[0] == HttpProtocol.HTTP11)) {
-			bytesWrite = new int[]{151, 302};
+			numWrites = new int[]{5, 10};
+			bytesWrite = new int[]{136, 272};
 		}
 		else if (clientProtocols.length == 2 &&
 				Arrays.equals(clientProtocols, new HttpProtocol[]{HttpProtocol.H2C, HttpProtocol.HTTP11})) {
-			numWrites = new int[]{17, 34};
+			numWrites = new int[]{9, 18};
 			bytesWrite = new int[]{315, 630};
 		}
 
@@ -1162,17 +1164,17 @@ class HttpMetricsHandlerTests extends BaseHttpTest {
 
 		InetSocketAddress sa = (InetSocketAddress) serverAddress.get();
 
-		int[] numWrites = new int[]{14, 25};
-		int[] bytesWrite = new int[]{160, 243};
+		int[] numWrites = new int[]{8, 13};
+		int[] bytesWrite = new int[]{154, 195};
 		if ((serverProtocols.length == 1 && serverProtocols[0] == HttpProtocol.HTTP11) ||
 				(clientProtocols.length == 1 && clientProtocols[0] == HttpProtocol.HTTP11)) {
-			numWrites = new int[]{14, 28};
-			bytesWrite = new int[]{151, 310};
+			numWrites = new int[]{5, 10};
+			bytesWrite = new int[]{151, 280};
 		}
 		else if (clientProtocols.length == 2 &&
 				Arrays.equals(clientProtocols, new HttpProtocol[]{HttpProtocol.H2C, HttpProtocol.HTTP11})) {
-			numWrites = new int[]{17, 28};
-			bytesWrite = new int[]{315, 435};
+			numWrites = new int[]{9, 14};
+			bytesWrite = new int[]{315, 412};
 		}
 
 		checkExpectationsExisting("/10", sa.getHostString() + ":" + sa.getPort(), 1, serverCtx != null,
@@ -1364,6 +1366,8 @@ class HttpMetricsHandlerTests extends BaseHttpTest {
 				.hasCountGreaterThanOrEqualTo(1)
 				.hasTotalAmountGreaterThanOrEqualTo(12);
 		assertCounter(registry, CLIENT_ERRORS, summaryTags1).isNull();
+		// numWrites and expectedSentAmount are the values when the delayed body chunks are coalesced
+		// into a single write, which may happen under load
 		assertDistributionSummary(registry, CLIENT_DATA_SENT, summaryTags2)
 				.hasCountGreaterThanOrEqualTo(numWrites)
 				.hasTotalAmountGreaterThanOrEqualTo(expectedSentAmount);
