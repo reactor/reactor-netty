@@ -291,7 +291,9 @@ class Http2ConnectionLivenessTest extends BaseHttpTest {
 				                        .addListener(f -> connectedServerChannelClosed.countDown());
 				            }
 				        })
-				        .idleTimeout(Duration.ofMillis(300));
+				        // When the server is expected to close the connection, a short idle timeout may expire
+				        // before the client sends the request, so use a longer one
+				        .idleTimeout(Duration.ofMillis(waitTime != null ? 300 : 1000));
 		if (serverHttp2Settings != null) {
 			server = server.http2Settings(serverHttp2Settings);
 		}

@@ -843,7 +843,8 @@ class Http2Tests extends BaseHttpTest {
 		Http2SslContextSpec clientCtx =
 				Http2SslContextSpec.forClient()
 						.configure(builder -> builder.trustManager(InsecureTrustManagerFactory.INSTANCE));
-		doTestMaxRstFramesPerWindow(createServer().protocol(serverProtocols).secure(spec -> spec.sslContext(serverCtx)),
+		// Not the wildcard address, on macOS with JDK 8 closing such a connection may block the event loop for one second
+		doTestMaxRstFramesPerWindow(createServer().host("localhost").protocol(serverProtocols).secure(spec -> spec.sslContext(serverCtx)),
 				createClient(() -> disposableServer.address()).protocol(clientProtocols).secure(spec -> spec.sslContext(clientCtx)),
 				spec -> spec.maxDecodedRstFramesPerWindow(30, 10).maxEncodedRstFramesPerWindow(40, 20),
 				new String[]{"server: decoder=30:10 encoder=40:20", "client: decoder=30:10 encoder=40:20"});
