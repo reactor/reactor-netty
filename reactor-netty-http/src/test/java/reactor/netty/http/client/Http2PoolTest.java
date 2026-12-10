@@ -30,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.reactivestreams.Subscription;
 import reactor.core.Disposable;
+import reactor.core.Disposables;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -41,6 +42,7 @@ import reactor.netty.internal.shaded.reactor.pool.PoolConfig;
 import reactor.netty.internal.shaded.reactor.pool.PoolMetricsRecorder;
 import reactor.netty.internal.shaded.reactor.pool.PooledRef;
 import reactor.test.StepVerifier;
+import reactor.test.subscriber.TestSubscriber;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -2153,6 +2155,65 @@ class Http2PoolTest {
 			channel.finishAndReleaseAll();
 			Connection.from(channel).dispose();
 			executorService.shutdown();
+		}
+	}
+
+	/**
+	 * The pending acquire timer runs on another thread, and stopPendingCountdown can't stop a timer
+	 * task that is already running. Here the timer fires while the stream is being delivered: the
+	 * borrower must not also be failed.
+	 */
+	@Test
+	void pendingAcquireTimerFiringDuringDeliveryIsIgnored() {
+		EmbeddedChannel channel = new EmbeddedChannel(new TestChannelId(),
+				Http2FrameCodecBuilder.forClient().build(),
+				new Http2MultiplexHandler(new ChannelHandlerAdapter() {}));
+		AtomicReference<@Nullable Runnable> timer = new AtomicReference<>();
+		PoolBuilder<Connection, PoolConfig<Connection>> poolBuilder =
+				PoolBuilder.from(Mono.just(Connection.from(channel)))
+				           .maxPendingAcquireUnbounded()
+				           .sizeBetween(0, 1)
+				           // capture the timer task instead of scheduling it, so the test decides when it fires
+				           .pendingAcquireTimer((r, d) -> {
+				               timer.set(r);
+				               return Disposables.single();
+				           });
+		Http2AllocationStrategy strategy = Http2AllocationStrategy.builder()
+				.maxConnections(1)
+				.maxConcurrentStreams(1)
+				.build();
+		Http2Pool http2Pool = poolBuilder.build(config -> new Http2Pool(config, strategy));
+
+		try {
+			PooledRef<Connection> held = http2Pool.acquire().block(Duration.ofSeconds(1));
+			assertThat(held).as("held").isNotNull();
+
+			TestSubscriber<PooledRef<Connection>> subscriber = TestSubscriber.create();
+			http2Pool.acquire(Duration.ofMillis(100))
+			         .doOnNext(ref -> {
+			             Runnable task = timer.getAndSet(null);
+			             if (task != null) {
+			                 task.run();
+			             }
+			         })
+			         .subscribe(subscriber);
+			assertThat(timer.get()).as("pending acquire timer armed").isNotNull();
+
+			// frees the only stream, the pending borrower is served on the event loop
+			held.invalidate().block(Duration.ofSeconds(1));
+			channel.runPendingTasks();
+
+			assertThat(subscriber.getProtocolErrors()).as("signals after the terminal one").isEmpty();
+			assertThat(subscriber.isTerminatedComplete()).as("completed").isTrue();
+			assertThat(subscriber.getReceivedOnNext()).as("delivered").hasSize(1);
+			assertThat(http2Pool.activeStreams()).as("active streams while the stream is held").isEqualTo(1);
+
+			subscriber.getReceivedOnNext().get(0).invalidate().block(Duration.ofSeconds(1));
+			assertThat(http2Pool.activeStreams()).as("active streams after invalidate").isZero();
+		}
+		finally {
+			channel.finishAndReleaseAll();
+			Connection.from(channel).dispose();
 		}
 	}
 
