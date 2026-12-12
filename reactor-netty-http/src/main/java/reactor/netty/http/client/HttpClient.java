@@ -19,6 +19,10 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
@@ -505,6 +509,8 @@ public abstract class HttpClient extends ClientTransport<HttpClient, HttpClientC
 	 * Configure URI to use for this request/response.
 	 * <p>Note: Configured {@code baseUrl} only applies when used with {@link UriConfiguration#uri(String)}
 	 * or {@link UriConfiguration#uri(Mono)}.
+	 * <p>When the base URL contains a query and the request URI is relative, the query parameters
+	 * of the request URI are appended to the query parameters of the base URL.
 	 *
 	 * @param baseUrl a default base url that can be fully sufficient for request or can
 	 * be used to prepend future {@link UriConfiguration#uri} calls.
@@ -516,6 +522,90 @@ public abstract class HttpClient extends ClientTransport<HttpClient, HttpClientC
 		HttpClient dup = duplicate();
 		dup.configuration().baseUrl = baseUrl;
 		return dup;
+	}
+
+	/**
+	 * Set the URI fragment to use for this request/response.
+	 * <p>The fragment is percent-encoded using UTF-8, e.g. a space is encoded as {@code %20}.
+	 * <p>Note: The URI fragment is not sent to the server. It is used only when the resolved
+	 * request URI is exposed, for example via {@link HttpClientRequest#resourceUrl()}.
+	 * <p>Note: The configured fragment is appended to the URI configured via
+	 * {@link #baseUrl(String)} or {@link UriConfiguration#uri(String)} and overrides any
+	 * fragment that is already present in that URI.
+	 *
+	 * @param fragment the URI fragment
+	 * @return a new {@link HttpClient}
+	 * @since 1.4.1
+	 */
+	public final HttpClient fragment(String fragment) {
+		Objects.requireNonNull(fragment, "fragment");
+		HttpClient dup = duplicate();
+		dup.configuration().fragment = fragment;
+		return dup;
+	}
+
+	/**
+	 * Add a query parameter to the URI to use for this request/response.
+	 * <p>The query parameter name and value are percent-encoded using UTF-8,
+	 * e.g. a space is encoded as {@code %20}.
+	 * <p>Calling this method multiple times with the same name appends the values
+	 * in the order they were added. The parameters are appended to any query
+	 * already present in the URI configured via {@link #baseUrl(String)} or
+	 * {@link UriConfiguration#uri(String)}.
+	 *
+	 * @param name the query parameter name
+	 * @param value the query parameter value; an empty value results in {@code name=}
+	 * @return a new {@link HttpClient}
+	 * @since 1.4.1
+	 */
+	public final HttpClient queryParam(String name, String value) {
+		Objects.requireNonNull(name, "name");
+		Objects.requireNonNull(value, "value");
+		HttpClient dup = duplicate();
+		Map<String, List<String>> queryParams = copyQueryParams(configuration().queryParams);
+		queryParams.computeIfAbsent(name, key -> new ArrayList<>()).add(value);
+		dup.configuration().queryParams = queryParams;
+		return dup;
+	}
+
+	/**
+	 * Apply query parameters configuration.
+	 * <p>The query parameter names and values are percent-encoded using UTF-8,
+	 * e.g. a space is encoded as {@code %20}.
+	 * <p>Each invocation starts from a copy of the already configured query parameters,
+	 * so query parameters can be added incrementally. Multiple values for the same
+	 * name are appended in the order they are present in the {@link List}. The parameters
+	 * are appended to any query already present in the URI configured via
+	 * {@link #baseUrl(String)} or {@link UriConfiguration#uri(String)}.
+	 *
+	 * @param queryParamsBuilder the {@link Consumer} invoked immediately to configure query parameters
+	 * @return a new {@link HttpClient}
+	 * @since 1.4.1
+	 */
+	public final HttpClient queryParams(Consumer<? super Map<String, List<String>>> queryParamsBuilder) {
+		Objects.requireNonNull(queryParamsBuilder, "queryParamsBuilder");
+		HttpClient dup = duplicate();
+		Map<String, List<String>> queryParams = copyQueryParams(configuration().queryParams);
+		queryParamsBuilder.accept(queryParams);
+
+		// Neither the callback's map nor the lists it supplied may be shared with the client.
+		Map<String, List<String>> snapshot = new LinkedHashMap<>(queryParams.size());
+		queryParams.forEach((name, values) -> {
+			Objects.requireNonNull(name, "query parameter name");
+			List<String> copy = new ArrayList<>(Objects.requireNonNull(values, "query parameter values"));
+			copy.forEach(value -> Objects.requireNonNull(value, "query parameter value"));
+			snapshot.put(name, copy);
+		});
+		dup.configuration().queryParams = snapshot;
+		return dup;
+	}
+
+	private static Map<String, List<String>> copyQueryParams(@Nullable Map<String, List<String>> source) {
+		Map<String, List<String>> copy = new LinkedHashMap<>();
+		if (source != null) {
+			source.forEach((name, values) -> copy.put(name, new ArrayList<>(values)));
+		}
+		return copy;
 	}
 
 	/**

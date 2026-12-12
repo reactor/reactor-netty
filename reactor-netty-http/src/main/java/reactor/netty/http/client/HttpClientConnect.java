@@ -534,20 +534,15 @@ class HttpClientConnect extends HttpClient {
 				}
 
 				if (baseUrl != null && uri.charAt(0) == '/') {
-					int baseUrlLen = baseUrl.length();
-					if (baseUrlLen > 0 && baseUrl.charAt(baseUrlLen - 1) == '/') {
-						baseUrlLen--;
-					}
-					uri = new StringBuilder(baseUrlLen + uri.length())
-							.append(baseUrl, 0, baseUrlLen)
-							.append(uri)
-							.toString();
+					uri = UriEndpointFactory.combineBaseUrlAndUri(baseUrl, uri);
 				}
 
-				this.fromURI = this.toURI = uriEndpointFactory.createUriEndpoint(uri, configuration.websocketClientSpec != null);
+				this.fromURI = this.toURI = uriEndpointFactory.createUriEndpoint(uri, configuration.websocketClientSpec != null,
+						configuration.queryParams, configuration.fragment);
 			}
 			else {
-				this.fromURI = this.toURI = uriEndpointFactory.createUriEndpoint(configuration.uri, configuration.websocketClientSpec != null);
+				this.fromURI = this.toURI = uriEndpointFactory.createUriEndpoint(configuration.uri,
+						configuration.websocketClientSpec != null, configuration.queryParams, configuration.fragment);
 			}
 			this.authenticationPredicate = configuration.authenticationPredicate;
 			this.authenticator = configuration.authenticator;
@@ -711,7 +706,7 @@ class HttpClientConnect extends HttpClient {
 						URI requestUri = new URI(from.toExternalForm());
 						redirectUri = requestUri.resolve(redirectUri);
 					}
-					toURITemp = uriEndpointFactory.createUriEndpoint(redirectUri, from.isWs());
+					toURITemp = uriEndpointFactory.createRedirectUriEndpoint(redirectUri, from);
 				}
 				catch (URISyntaxException e) {
 					throw new IllegalArgumentException("Cannot resolve location header", e);
