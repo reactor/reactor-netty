@@ -39,6 +39,7 @@ final class UriEndpoint {
 	final @Nullable Supplier<? extends SocketAddress> remoteAddressSupplier;
 	final String pathAndQuery;
 	final @Nullable String fullPath;
+	final @Nullable String fragment;
 
 	@Nullable String externalForm;
 
@@ -48,6 +49,11 @@ final class UriEndpoint {
 
 	UriEndpoint(String scheme, String host, int port, SocketAddress remoteAddress, String pathAndQuery,
 			@Nullable String fullPath) {
+		this(scheme, host, port, remoteAddress, pathAndQuery, fullPath, null);
+	}
+
+	UriEndpoint(String scheme, String host, int port, SocketAddress remoteAddress, String pathAndQuery,
+			@Nullable String fullPath, @Nullable String fragment) {
 		this.host = host;
 		this.port = port;
 		this.scheme = Objects.requireNonNull(scheme, "scheme");
@@ -55,9 +61,15 @@ final class UriEndpoint {
 		this.remoteAddressSupplier = null;
 		this.pathAndQuery = Objects.requireNonNull(pathAndQuery, "pathAndQuery");
 		this.fullPath = fullPath;
+		this.fragment = fragment;
 	}
 
 	UriEndpoint(String scheme, String host, int port, Supplier<? extends SocketAddress> remoteAddressSupplier, String pathAndQuery) {
+		this(scheme, host, port, remoteAddressSupplier, pathAndQuery, null);
+	}
+
+	UriEndpoint(String scheme, String host, int port, Supplier<? extends SocketAddress> remoteAddressSupplier, String pathAndQuery,
+			@Nullable String fragment) {
 		this.host = host;
 		this.port = port;
 		this.scheme = Objects.requireNonNull(scheme, "scheme");
@@ -65,6 +77,7 @@ final class UriEndpoint {
 		this.remoteAddressSupplier = Objects.requireNonNull(remoteAddressSupplier, "remoteAddressSupplier");
 		this.pathAndQuery = Objects.requireNonNull(pathAndQuery, "pathAndQuery");
 		this.fullPath = null;
+		this.fragment = fragment;
 	}
 
 	boolean isWs() {
@@ -115,6 +128,9 @@ final class UriEndpoint {
 			sb.append("://");
 			sb.append(toSocketAddressStringWithoutDefaultPort(address, isSecure()));
 			sb.append(pathAndQuery);
+			if (fragment != null) {
+				sb.append('#').append(fragment);
+			}
 		}
 		return sb.toString();
 	}

@@ -111,6 +111,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.reactivestreams.Publisher;
@@ -4445,6 +4446,206 @@ class HttpClientTest extends BaseHttpTest {
 		}
 	}
 
+	@Test
+	void testQueryParams() {
+		disposableServer =
+				createServer()
+				        .handle((req, res) -> res.sendString(Mono.just(req.uri())))
+				        .bindNow();
+
+		StepVerifier.create(
+				createClient(disposableServer.port())
+				        .queryParam("a", "1")
+				        .queryParam("a", "2")
+				        .queryParam("space", "a b")
+				        .queryParam("utf8", "\u4e2d\u6587")
+				        .queryParam("empty", "")
+				        .get()
+				        .uri("/test")
+				        .responseSingle((res, content) -> content.asString()))
+		            .expectNext("/test?a=1&a=2&space=a%20b&utf8=%E4%B8%AD%E6%96%87&empty=")
+		            .verifyComplete();
+	}
+
+	@Test
+	void testQueryParamsWithExistingQuery() {
+		disposableServer =
+				createServer()
+				        .handle((req, res) -> res.sendString(Mono.just(req.uri())))
+				        .bindNow();
+
+		StepVerifier.create(
+				createClient(disposableServer.port())
+				        .queryParam("q", "x")
+				        .get()
+				        .uri("/test?existing=1")
+				        .responseSingle((res, content) -> content.asString()))
+		            .expectNext("/test?existing=1&q=x")
+		            .verifyComplete();
+	}
+
+	@Test
+	void testQueryParamsWithBaseUrlAndFragment() {
+		disposableServer =
+				createServer()
+				        .handle((req, res) -> res.sendString(Mono.just(req.uri())))
+				        .bindNow();
+
+		HttpClient client =
+				createClient(disposableServer.port())
+				        .baseUrl("http://localhost:" + disposableServer.port() + "/base?token=abc")
+				        .queryParam("q", "x")
+				        .fragment("section");
+
+		StepVerifier.create(
+				client.get()
+				      .uri("/items?page=1")
+				      .responseSingle((res, content) -> content.asString()))
+		            .expectNext("/base/items?token=abc&page=1&q=x")
+		            .verifyComplete();
+
+		HttpClientFinalizer finalizer = (HttpClientFinalizer) client.get().uri("/items?page=1");
+		HttpClientConnect.HttpClientHandler handler = new HttpClientConnect.HttpClientHandler(finalizer.configuration());
+		assertThat(handler.toURI.toExternalForm())
+				.isEqualTo("http://localhost:" + disposableServer.port() + "/base/items?token=abc&page=1&q=x#section");
+	}
+
+	@Test
+	void testQueryParamsFromMap() {
+		HttpClient client =
+				HttpClient.create()
+				          .port(8080)
+				          .queryParams(queryParams -> {
+				              queryParams.put("a", new ArrayList<>(Arrays.asList("1", "2")));
+				              queryParams.computeIfAbsent("b", key -> new ArrayList<>()).add("3");
+				          });
+
+		HttpClientFinalizer finalizer = (HttpClientFinalizer) client.get().uri("/test");
+		HttpClientConnect.HttpClientHandler handler = new HttpClientConnect.HttpClientHandler(finalizer.configuration());
+		assertThat(handler.toURI.toExternalForm()).isEqualTo("http://127.0.0.1:8080/test?a=1&a=2&b=3");
+	}
+
+	@Test
+	void testQueryParamsAndFragmentWithUri() throws Exception {
+		HttpClient client =
+				HttpClient.create()
+				          .queryParam("a", "1")
+				          .fragment("new fragment");
+
+		HttpClientFinalizer finalizer =
+				(HttpClientFinalizer) client.get().uri(new URI("http://localhost:8080/test?existing=1#old"));
+		HttpClientConnect.HttpClientHandler handler = new HttpClientConnect.HttpClientHandler(finalizer.configuration());
+
+		assertThat(handler.toURI.toExternalForm())
+				.isEqualTo("http://localhost:8080/test?existing=1&a=1#new%20fragment");
+		assertThat(handler.toURI.getPathAndQuery()).isEqualTo("/test?existing=1&a=1");
+	}
+
+	@Test
+	void testFragmentWithRelativeUri() {
+		HttpClient client = HttpClient.create().port(8080).fragment("section 1");
+
+		assertThat(client.configuration().fragment()).isEqualTo("section 1");
+		assertThat(resolvedUri(client)).isEqualTo("http://127.0.0.1:8080/#section%201");
+	}
+
+	@Test
+	void testQueryParamsSnapshot() {
+		disposableServer = createServer().handle((req, res) -> res.sendString(Mono.just(req.uri()))).bindNow();
+		List<String> values = new ArrayList<>(Collections.singletonList("1"));
+		AtomicReference<Map<String, List<String>>> captured = new AtomicReference<>();
+		HttpClient client = createClient(disposableServer.port()).queryParams(params -> {
+			params.put("a", values);
+			captured.set(params);
+		});
+		HttpClient derived = client.fragment("section");
+
+		values.add("2");
+		captured.get().put("b", Collections.singletonList("3"));
+
+		assertThat(client.configuration().queryParams()).isEqualTo(Collections.singletonMap("a", Collections.singletonList("1")));
+		StepVerifier.create(derived.get().uri("/test").responseSingle((res, content) -> content.asString()))
+		            .expectNext("/test?a=1")
+		            .verifyComplete();
+	}
+
+	@ParameterizedTest
+	@CsvSource({"/end, /end#first%20part", "/end#new%20part, /end#new%20part", "/end#, /end#"})
+	void testFragmentOnRedirect(String location, String expected) {
+		disposableServer = createServer()
+				.handle((req, res) -> req.uri().equals("/start?token=abc") ?
+						res.sendRedirect(location) : res.sendString(Mono.just(req.uri())))
+				.bindNow();
+
+		StepVerifier.create(createClient(disposableServer.port())
+				.followRedirect(true)
+				.queryParam("token", "abc")
+				.fragment("first part")
+				.get()
+				.uri("/start")
+				.responseSingle((res, content) -> {
+					assertThat(res.resourceUrl()).endsWith(expected);
+					return content.asString();
+				}))
+		            .expectNext("/end")
+		            .verifyComplete();
+	}
+
+	@Test
+	void testFragmentOnRetry() {
+		HttpClientFinalizer request = (HttpClientFinalizer) HttpClient.create().port(8080)
+				.queryParam("a", "1").fragment("first part").get().uri("/retry");
+		HttpClientConnect.HttpClientHandler handler = new HttpClientConnect.HttpClientHandler(request.configuration());
+
+		assertThat(handler.test(new IOException("Connection reset by peer"))).isTrue();
+		assertThat(handler.toURI.toExternalForm()).endsWith("/retry?a=1#first%20part");
+		assertThat(handler.toURI.getPathAndQuery()).isEqualTo("/retry?a=1");
+	}
+
+	@Test
+	void testQueryParamsAndFragmentImmutability() {
+		HttpClient parent = HttpClient.create().port(8080);
+		HttpClient withA = parent.queryParam("a", "1");
+		HttpClient withB = parent.queryParam("b", "2");
+		HttpClient withAAndC = withA.queryParam("c", "3");
+
+		assertThat(resolvedUri(parent)).isEqualTo("http://127.0.0.1:8080/");
+		assertThat(resolvedUri(withA)).isEqualTo("http://127.0.0.1:8080/?a=1");
+		assertThat(resolvedUri(withB)).isEqualTo("http://127.0.0.1:8080/?b=2");
+		assertThat(resolvedUri(withAAndC)).isEqualTo("http://127.0.0.1:8080/?a=1&c=3");
+
+		Map<String, List<String>> withAQueryParams = Objects.requireNonNull(withA.configuration().queryParams());
+		Map<String, List<String>> withBQueryParams = Objects.requireNonNull(withB.configuration().queryParams());
+		assertThat(withAQueryParams).containsOnlyKeys("a");
+		assertThat(withAQueryParams.get("a")).containsExactly("1");
+		assertThat(withBQueryParams).containsOnlyKeys("b");
+		assertThat(withBQueryParams.get("b")).containsExactly("2");
+	}
+
+	@Test
+	@SuppressWarnings("NullAway")
+	void testQueryParamsNullValidation() {
+		HttpClient client = HttpClient.create();
+
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.queryParam(null, "value"));
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.queryParam("name", null));
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.queryParams(null));
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.queryParams(queryParams -> queryParams.put(null, Collections.emptyList())));
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.queryParams(queryParams -> queryParams.put("name", null)));
+		assertThatExceptionOfType(NullPointerException.class)
+				.isThrownBy(() -> client.fragment(null));
+	}
+
+	private static String resolvedUri(HttpClient client) {
+		HttpClientFinalizer finalizer = (HttpClientFinalizer) client.get();
+		return new HttpClientConnect.HttpClientHandler(finalizer.configuration()).toURI.toExternalForm();
+	}
+
 	@ParameterizedTest
 	@MethodSource("baseUrlCombinations")
 	void testBaseUrlUriCombination(String baseUrl, String uri, String expectedUrl) {
@@ -4466,6 +4667,8 @@ class HttpClientTest extends BaseHttpTest {
 				{"http://localhost:8080/", "/api/test", "http://localhost:8080/api/test"},
 				{"http://localhost:8080", null, "http://localhost:8080/"},
 				{"http://should-not-be-used:1234", "http://localhost:8080/absolute", "http://localhost:8080/absolute"},
+				{"http://localhost/base", "/test?", "http://localhost/base/test?"},
+				{"http://localhost/base?a=1&", "/test?b=2", "http://localhost/base/test?a=1&b=2"},
 				{null, "/no-base", null},
 				{null, null, null}
 		};

@@ -19,7 +19,10 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 
@@ -315,6 +318,98 @@ class UriEndpointFactoryTest {
 			assertThat(externalForm(this.builder.build(), "localhost:80?key=val", false, useUri))
 					.isEqualTo("http://localhost/?key=val");
 		}
+	}
+
+	@Test
+	void createUriEndpointWithQueryParams() {
+		Map<String, List<String>> queryParams = new LinkedHashMap<>();
+		queryParams.put("a", Arrays.asList("1", "2"));
+		queryParams.put("space", Collections.singletonList("1 2"));
+		queryParams.put("utf8", Collections.singletonList("\u4e2d\u6587"));
+
+		UriEndpoint endpoint = builder.build().createUriEndpoint("http://localhost/foo", false, queryParams, null);
+
+		assertThat(endpoint.toExternalForm())
+				.isEqualTo("http://localhost/foo?a=1&a=2&space=1%202&utf8=%E4%B8%AD%E6%96%87");
+		assertThat(endpoint.getPathAndQuery())
+				.isEqualTo("/foo?a=1&a=2&space=1%202&utf8=%E4%B8%AD%E6%96%87");
+	}
+
+	@Test
+	void createUriEndpointWithQueryParamsAndExistingQuery() {
+		Map<String, List<String>> queryParams = Collections.singletonMap("a", Collections.singletonList("1"));
+
+		UriEndpoint endpoint =
+				builder.build().createUriEndpoint("http://localhost/foo?existing=1", false, queryParams, null);
+		assertThat(endpoint.toExternalForm()).isEqualTo("http://localhost/foo?existing=1&a=1");
+		assertThat(endpoint.getPathAndQuery()).isEqualTo("/foo?existing=1&a=1");
+
+		endpoint = builder.build().createUriEndpoint("http://localhost/foo?", false, queryParams, null);
+		assertThat(endpoint.toExternalForm()).isEqualTo("http://localhost/foo?a=1");
+		assertThat(endpoint.getPathAndQuery()).isEqualTo("/foo?a=1");
+	}
+
+	@Test
+	void appendQueryAfterQuestionMarkInValue() {
+		Map<String, List<String>> params = Collections.singletonMap("q", Collections.singletonList("x"));
+		UriEndpointFactory factory = builder.build();
+		assertThat(factory.createUriEndpoint("/items?next=/help?", false, params, null).getPathAndQuery())
+				.isEqualTo("/items?next=/help?&q=x");
+		assertThat(factory.createUriEndpoint(URI.create("http://localhost/items?next=/help?"), false, params, null)
+				.getPathAndQuery()).isEqualTo("/items?next=/help?&q=x");
+	}
+
+	@Test
+	void relativeRequestTargetExcludesFragment() {
+		assertThat(builder.build().createUriEndpoint("/items?x=1#part", false).getPathAndQuery()).isEqualTo("/items?x=1");
+	}
+
+	@Test
+	void createUriEndpointWithQueryParamsAndFragment() {
+		Map<String, List<String>> queryParams = Collections.singletonMap("a", Collections.singletonList("1"));
+
+		UriEndpoint endpoint = builder.build()
+				.createUriEndpoint("http://localhost/foo?existing=1#old", false, queryParams, "new fragment");
+
+		assertThat(endpoint.toExternalForm())
+				.isEqualTo("http://localhost/foo?existing=1&a=1#new%20fragment");
+		assertThat(endpoint.getPathAndQuery()).isEqualTo("/foo?existing=1&a=1");
+	}
+
+	@Test
+	void createUriEndpointWithUriAndQueryParamsAndFragment() {
+		Map<String, List<String>> queryParams = Collections.singletonMap("a", Collections.singletonList("1"));
+
+		UriEndpoint endpoint = builder.build()
+				.createUriEndpoint(URI.create("http://localhost/foo?existing=1#old"), false, queryParams, "new fragment");
+
+		assertThat(endpoint.toExternalForm())
+				.isEqualTo("http://localhost/foo?existing=1&a=1#new%20fragment");
+		assertThat(endpoint.getPathAndQuery()).isEqualTo("/foo?existing=1&a=1");
+	}
+
+	@Test
+	void createUriEndpointWithFragment() {
+		UriEndpoint endpoint = builder.build().createUriEndpoint("http://localhost/foo?existing=1", false, null, "a b");
+
+		assertThat(endpoint.toExternalForm()).isEqualTo("http://localhost/foo?existing=1#a%20b");
+		assertThat(endpoint.getPathAndQuery()).isEqualTo("/foo?existing=1");
+	}
+
+	@Test
+	void combineBaseUrlAndUri() {
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080", "/api/test"))
+				.isEqualTo("http://localhost:8080/api/test");
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080/", "/api/test"))
+				.isEqualTo("http://localhost:8080/api/test");
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080/base", "/api/test"))
+				.isEqualTo("http://localhost:8080/base/api/test");
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080/base/?token=abc", "/api/test?page=1"))
+				.isEqualTo("http://localhost:8080/base/api/test?token=abc&page=1");
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080/base#top", "/api/test#section"))
+				.isEqualTo("http://localhost:8080/base/api/test#section");
+		assertThat(UriEndpointFactory.combineBaseUrlAndUri("http://localhost:8080/base?token=abc#top", "/api/test"))
+				.isEqualTo("http://localhost:8080/base/api/test?token=abc#top");
 	}
 
 	@Test
