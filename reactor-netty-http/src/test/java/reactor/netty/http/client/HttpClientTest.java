@@ -4021,6 +4021,48 @@ class HttpClientTest extends BaseHttpTest {
 	}
 
 	@Test
+	void testChannelClosedWhenSelectorReturnsEmptyListResolvedAddress() throws Exception {
+		doTestChannelClosedWhenSelectorRejects("127.0.0.1", (config, addresses) -> Collections.emptyList());
+	}
+
+	@Test
+	void testChannelClosedWhenSelectorThrowsResolvedAddress() throws Exception {
+		doTestChannelClosedWhenSelectorRejects("127.0.0.1", (config, addresses) -> {
+			throw new IllegalStateException("blocked");
+		});
+	}
+
+	@Test
+	void testChannelClosedWhenSelectorReturnsEmptyListCompletedResolution() throws Exception {
+		doTestChannelClosedWhenSelectorRejects("localhost", (config, addresses) -> Collections.emptyList());
+	}
+
+	@Test
+	void testChannelClosedWhenSelectorThrowsCompletedResolution() throws Exception {
+		doTestChannelClosedWhenSelectorRejects("localhost", (config, addresses) -> {
+			throw new IllegalStateException("blocked");
+		});
+	}
+
+	private static void doTestChannelClosedWhenSelectorRejects(String host,
+	                                                           ClientTransport.ResolvedAddressSelector<? super HttpClientConfig> selector) throws Exception {
+		CountDownLatch closed = new CountDownLatch(1);
+
+		HttpClient.create()
+				.resolvedAddressesSelector(selector)
+				.doOnChannelInit((observer, channel, address) ->
+						channel.closeFuture().addListener(f -> closed.countDown()))
+				.get()
+				.uri("http://" + host + ":8080/")
+				.response()
+				.as(StepVerifier::create)
+				.expectError()
+				.verify(Duration.ofSeconds(10));
+
+		assertThat(closed.await(5, TimeUnit.SECONDS)).as("channels were not closed").isTrue();
+	}
+
+	@Test
 	void testHttpAuthentication() {
 		AtomicBoolean authHeaderAdded = new AtomicBoolean(false);
 		doTestHttpAuthentication(httpClient -> httpClient.httpAuthentication(
