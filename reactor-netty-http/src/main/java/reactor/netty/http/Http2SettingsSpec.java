@@ -85,7 +85,7 @@ public final class Http2SettingsSpec {
 		 *
 		 * @param maxConcurrentStreamsSupplier the supplier for the {@code SETTINGS_MAX_CONCURRENT_STREAMS} value
 		 * @return {@code this}
-		 * @since 1.4.1
+		 * @since 1.4.2
 		 */
 		default Builder maxConcurrentStreamsSupplier(LongSupplier maxConcurrentStreamsSupplier) {
 			throw new UnsupportedOperationException("maxConcurrentStreamsSupplier is not supported by this builder");
@@ -421,7 +421,7 @@ public final class Http2SettingsSpec {
 		result = 31 * result + (headerTableSize == null ? 0 : Long.hashCode(headerTableSize));
 		result = 31 * result + (initialWindowSize == null ? 0 : initialWindowSize);
 		result = 31 * result + Long.hashCode(maxConcurrentStreams);
-		result = 31 * result + Objects.hashCode(maxConcurrentStreamsSupplier);
+		result = 31 * result + (maxConcurrentStreamsSupplier == null ? 0 : Objects.hashCode(maxConcurrentStreamsSupplier));
 		result = 31 * result + (maxDecodedRstFramesPerWindow == null ? 0 : maxDecodedRstFramesPerWindow);
 		result = 31 * result + (maxDecodedRstFramesSecondsPerWindow == null ? 0 : maxDecodedRstFramesSecondsPerWindow);
 		result = 31 * result + (maxEncodedRstFramesPerWindow == null ? 0 : maxEncodedRstFramesPerWindow);
