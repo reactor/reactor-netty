@@ -82,6 +82,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.LastHttpContent;
 import io.netty.handler.codec.http.cookie.Cookie;
+import io.netty.handler.codec.http2.Http2MultiplexHandler;
 import io.netty.handler.logging.LogLevel;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
@@ -92,6 +93,7 @@ import io.netty.pkitesting.X509Bundle;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.resolver.DefaultAddressResolverGroup;
 import io.netty.resolver.dns.DnsAddressResolverGroup;
+import io.netty.util.AttributeKey;
 import io.netty.util.CharsetUtil;
 import io.netty.util.NetUtil;
 import io.netty.util.concurrent.DefaultEventExecutor;
@@ -151,6 +153,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static reactor.netty.ReactorNetty.getChannelContext;
 
 /**
  * This test class verifies {@link HttpClient}.
@@ -2659,6 +2662,86 @@ class HttpClientTest extends BaseHttpTest {
 					createServer().protocol(HttpProtocol.H2).secure(spec -> spec.sslContext(serverCtx)),
 					createClient(provider, () -> disposableServer.address()).protocol(HttpProtocol.H2).secure(spec -> spec.sslContext(clientCtx)));
 			assertThat(ids[0]).isEqualTo(ids[1]);
+		}
+		finally {
+			provider.disposeLater()
+			        .block(Duration.ofSeconds(5));
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"H2", "H2C", "H2C_UPGRADE"})
+	@SuppressWarnings("deprecation")
+	void testHttp2ConnectionDoesNotRetainCompletedRequests(String mode) throws Exception {
+		boolean secure = "H2".equals(mode);
+		boolean upgrade = "H2C_UPGRADE".equals(mode);
+		HttpProtocol[] protocols = secure ? new HttpProtocol[] {HttpProtocol.H2} :
+				upgrade ? new HttpProtocol[] {HttpProtocol.HTTP11, HttpProtocol.H2C} : new HttpProtocol[] {HttpProtocol.H2C};
+		ConnectionProvider provider = ConnectionProvider.create("testHttp2ConnectionDoesNotRetainCompletedRequests", 1);
+		try {
+			HttpServer server = createServer().protocol(protocols);
+			HttpClient client = createClient(provider, () -> disposableServer.address()).protocol(protocols);
+			if (secure) {
+				Http2SslContextSpec serverCtx = Http2SslContextSpec.forServer(ssc.toTempCertChainPem(), ssc.toTempPrivateKeyPem());
+				Http2SslContextSpec clientCtx =
+						Http2SslContextSpec.forClient()
+						                   .configure(builder -> builder.trustManager(InsecureTrustManagerFactory.INSTANCE));
+				server = server.secure(spec -> spec.sslContext(serverCtx));
+				client = client.secure(spec -> spec.sslContext(clientCtx));
+			}
+
+			disposableServer =
+					server.handle((req, res) -> res.sendString(Mono.just("testHttp2ConnectionDoesNotRetainCompletedRequests")))
+					      .bindNow();
+
+			AtomicReference<@Nullable Channel> connection = new AtomicReference<>();
+			// The first request opens the connection, the second one reuses it
+			for (int i = 0; i < 2; i++) {
+				CountDownLatch streamClosed = new CountDownLatch(1);
+				client.doOnResponse((res, conn) -> {
+				          connection.set(conn.channel().parent());
+				          conn.channel().closeFuture().addListener(f -> streamClosed.countDown());
+				      })
+				      .get()
+				      .uri("/")
+				      .responseContent()
+				      .aggregate()
+				      .asString()
+				      .contextWrite(Context.of("requestId", i))
+				      .as(StepVerifier::create)
+				      .expectNext("testHttp2ConnectionDoesNotRetainCompletedRequests")
+				      .expectComplete()
+				      .verify(Duration.ofSeconds(5));
+
+				assertThat(streamClosed.await(5, TimeUnit.SECONDS)).isTrue();
+
+				Channel channel = connection.get();
+				assertThat(channel).isNotNull();
+
+				// The connection is not owned by a request
+				assertThat(channel.attr(Http2ConnectionProvider.OWNER).get())
+						.isInstanceOf(Http2ConnectionProvider.SlotOwner.class);
+
+				// The connection does not keep the request that opened it
+				assertThat(getChannelContext(channel)).isNull();
+				ConnectionObserver parentOwner = channel.attr(AttributeKey.<ConnectionObserver>valueOf("connectionOwner")).get();
+				assertThat(parentOwner).isNotNull();
+				assertThat(parentOwner.currentContext().hasKey("requestId")).isFalse();
+			}
+
+			Channel channel = connection.get();
+			assertThat(channel).isNotNull();
+			if (upgrade) {
+				// Http2MultiplexHandler keeps the upgrade stream handler as long as the connection is open
+				Http2MultiplexHandler http2MultiplexHandler = channel.pipeline().get(Http2MultiplexHandler.class);
+				assertThat(http2MultiplexHandler).isNotNull();
+				Field upgradeStreamHandler = Http2MultiplexHandler.class.getDeclaredField("upgradeStreamHandler");
+				upgradeStreamHandler.setAccessible(true);
+				Object h2Codec = upgradeStreamHandler.get(http2MultiplexHandler);
+				assertThat(h2Codec).isInstanceOf(HttpClientConfig.H2Codec.class);
+				assertThat(((HttpClientConfig.H2Codec) h2Codec).owner).isNull();
+				assertThat(((HttpClientConfig.H2Codec) h2Codec).observer).isNull();
+			}
 		}
 		finally {
 			provider.disposeLater()
