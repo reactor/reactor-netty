@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -89,6 +90,7 @@ import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.pkitesting.CertificateBuilder;
 import io.netty.pkitesting.X509Bundle;
 import io.netty.resolver.AddressResolverGroup;
+import io.netty.resolver.DefaultAddressResolverGroup;
 import io.netty.resolver.dns.DnsAddressResolverGroup;
 import io.netty.util.CharsetUtil;
 import io.netty.util.NetUtil;
@@ -4020,44 +4022,57 @@ class HttpClientTest extends BaseHttpTest {
 		          .verify(Duration.ofSeconds(5));
 	}
 
-	@Test
-	void testChannelClosedWhenSelectorReturnsEmptyListResolvedAddress() throws Exception {
-		doTestChannelClosedWhenSelectorRejects("127.0.0.1", (config, addresses) -> Collections.emptyList());
+	@ParameterizedTest
+	@MethodSource("selectorAddressResolution")
+	void testChannelClosedWhenSelectorReturnsEmptyList(String host, boolean useJdkResolver) throws Exception {
+		doTestChannelClosedWhenSelectorRejects(host, useJdkResolver, (config, addresses) -> Collections.emptyList(),
+				t -> assertThat(t).isInstanceOf(UnknownHostException.class));
 	}
 
-	@Test
-	void testChannelClosedWhenSelectorThrowsResolvedAddress() throws Exception {
-		doTestChannelClosedWhenSelectorRejects("127.0.0.1", (config, addresses) -> {
-			throw new IllegalStateException("blocked");
-		});
+	@ParameterizedTest
+	@MethodSource("selectorAddressResolution")
+	void testChannelClosedWhenSelectorReturnsNull(String host, boolean useJdkResolver) throws Exception {
+		doTestChannelClosedWhenSelectorRejects(host, useJdkResolver, (config, addresses) -> null,
+				t -> assertThat(t).isInstanceOf(UnknownHostException.class));
 	}
 
-	@Test
-	void testChannelClosedWhenSelectorReturnsEmptyListCompletedResolution() throws Exception {
-		doTestChannelClosedWhenSelectorRejects("localhost", (config, addresses) -> Collections.emptyList());
+	@ParameterizedTest
+	@MethodSource("selectorAddressResolution")
+	void testChannelClosedWhenSelectorThrows(String host, boolean useJdkResolver) throws Exception {
+		IllegalStateException error = new IllegalStateException("blocked");
+		doTestChannelClosedWhenSelectorRejects(host, useJdkResolver, (config, addresses) -> {
+			throw error;
+		}, t -> assertThat(t).isSameAs(error));
 	}
 
-	@Test
-	void testChannelClosedWhenSelectorThrowsCompletedResolution() throws Exception {
-		doTestChannelClosedWhenSelectorRejects("localhost", (config, addresses) -> {
-			throw new IllegalStateException("blocked");
-		});
+	static Object[][] selectorAddressResolution() {
+		return new Object[][]{
+				{"127.0.0.1", false},
+				{"localhost", false},
+				{"localhost", true}
+		};
 	}
 
-	private static void doTestChannelClosedWhenSelectorRejects(String host,
-	                                                           ClientTransport.ResolvedAddressSelector<? super HttpClientConfig> selector) throws Exception {
+	private static void doTestChannelClosedWhenSelectorRejects(String host, boolean useJdkResolver,
+			ClientTransport.ResolvedAddressSelector<? super HttpClientConfig> selector,
+			Consumer<Throwable> errorAssertion) throws Exception {
 		CountDownLatch closed = new CountDownLatch(1);
 
-		HttpClient.create()
-				.resolvedAddressesSelector(selector)
-				.doOnChannelInit((observer, channel, address) ->
-						channel.closeFuture().addListener(f -> closed.countDown()))
-				.get()
-				.uri("http://" + host + ":8080/")
-				.response()
-				.as(StepVerifier::create)
-				.expectError()
-				.verify(Duration.ofSeconds(10));
+		HttpClient client = HttpClient.create();
+		if (useJdkResolver) {
+			// The JDK resolver completes resolveAll before returning.
+			client = client.resolver(DefaultAddressResolverGroup.INSTANCE);
+		}
+
+		client.resolvedAddressesSelector(selector)
+		      .doOnChannelInit((observer, channel, address) ->
+		              channel.closeFuture().addListener(f -> closed.countDown()))
+		      .get()
+		      .uri("http://" + host + ":8080/")
+		      .response()
+		      .as(StepVerifier::create)
+		      .expectErrorSatisfies(errorAssertion)
+		      .verify(Duration.ofSeconds(10));
 
 		assertThat(closed.await(5, TimeUnit.SECONDS)).as("channels were not closed").isTrue();
 	}
