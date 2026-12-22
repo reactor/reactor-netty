@@ -342,8 +342,15 @@ final class DefaultPooledConnectionProvider extends PooledConnectionProvider<Def
 			       .addListener(ff -> {
 			           // When the connection is released the owner is NOOP
 			           ConnectionObserver owner = channel.attr(OWNER).get();
+			           PooledRef<PooledConnection> ownerPooledRef = null;
 			           if (owner instanceof DisposableAcquire) {
-			               ((DisposableAcquire) owner).pooledRef
+			               ownerPooledRef = ((DisposableAcquire) owner).pooledRef;
+			           }
+			           else if (owner instanceof DetachedOwner) {
+			               ownerPooledRef = ((DetachedOwner) owner).pooledRef;
+			           }
+			           if (ownerPooledRef != null) {
+			               ownerPooledRef
 			                       .invalidate()
 			                       .subscribe(null, null, () -> {
 			                           if (log.isDebugEnabled()) {
@@ -352,6 +359,41 @@ final class DefaultPooledConnectionProvider extends PooledConnectionProvider<Def
 			                       });
 			           }
 			       });
+		}
+	}
+
+	/**
+	 * The owner of a connection that is acquired, but is held by another pool (e.g. a pool that multiplexes
+	 * streams over the connection). It keeps only the {@link PooledRef}, needed for invalidating the connection
+	 * when it closes. As with a released connection, the connection events are not propagated,
+	 * the acquirer does not own the connection anymore.
+	 */
+	static final class DetachedOwner implements ConnectionObserver {
+		final PooledRef<PooledConnection> pooledRef;
+
+		DetachedOwner(PooledRef<PooledConnection> pooledRef) {
+			this.pooledRef = pooledRef;
+		}
+
+		/**
+		 * Replaces the {@link DisposableAcquire} that owns the channel with a {@link DetachedOwner}
+		 * and removes the {@link Context} that the {@link DisposableAcquire} set on the channel.
+		 *
+		 * @param channel the channel
+		 */
+		static void detach(Channel channel) {
+			ConnectionObserver owner = channel.attr(OWNER).get();
+			if (owner instanceof DisposableAcquire) {
+				DisposableAcquire acquire = (DisposableAcquire) owner;
+				if (channel.attr(OWNER).compareAndSet(acquire, new DetachedOwner(acquire.pooledRef)) &&
+						getChannelContext(channel) != null) {
+					setChannelContext(channel, null);
+				}
+			}
+		}
+
+		@Override
+		public void onStateChange(Connection connection, State newState) {
 		}
 	}
 

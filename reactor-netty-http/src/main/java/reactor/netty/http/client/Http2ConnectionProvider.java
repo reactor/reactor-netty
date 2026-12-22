@@ -54,6 +54,7 @@ import java.util.Queue;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 
+import static reactor.netty.ConnectionObserver.State.CONFIGURED;
 import static reactor.netty.ReactorNetty.format;
 import static reactor.netty.ReactorNetty.getChannelContext;
 import static reactor.netty.ReactorNetty.setChannelContext;
@@ -190,6 +191,31 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 				(Http2Pool.Http2PooledRef) pooledRef.metadata();
 	}
 
+	static Http2Pool.@Nullable Slot slot(@Nullable ConnectionObserver owner) {
+		if (owner instanceof DisposableAcquire) {
+			return http2PooledRef(((DisposableAcquire) owner).pooledRef).slot;
+		}
+		if (owner instanceof SlotOwner) {
+			return ((SlotOwner) owner).slot;
+		}
+		return null;
+	}
+
+	/**
+	 * The connection is configured, the request that configured it does not own it anymore.
+	 *
+	 * @param channel the connection channel
+	 * @param key the owner attribute key
+	 * @param owner the request that configured the connection
+	 * @param slot the connection slot
+	 */
+	static void releaseOwnership(Channel channel, AttributeKey<@Nullable ConnectionObserver> key,
+			ConnectionObserver owner, Http2Pool.Slot slot) {
+		if (channel.attr(key).get() == owner) {
+			channel.attr(key).compareAndSet(owner, new SlotOwner(slot));
+		}
+	}
+
 	static void invalidate(@Nullable ConnectionObserver owner) {
 		if (owner instanceof DisposableAcquire) {
 			DisposableAcquire da = (DisposableAcquire) owner;
@@ -232,6 +258,23 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 	static final Logger log = Loggers.getLogger(Http2ConnectionProvider.class);
 
 	static final AttributeKey<@Nullable ConnectionObserver> OWNER = AttributeKey.valueOf("http2ConnectionOwner");
+
+	/**
+	 * The owner of a connection once it is configured. Only the request that configures the connection owns it,
+	 * the streams have their own observers. As with a released HTTP/1.1 connection, the connection events
+	 * are not propagated. It keeps only the {@link Http2Pool.Slot}, needed for updating the connection settings.
+	 */
+	static final class SlotOwner implements ConnectionObserver {
+		final Http2Pool.Slot slot;
+
+		SlotOwner(Http2Pool.Slot slot) {
+			this.slot = slot;
+		}
+
+		@Override
+		public void onStateChange(Connection connection, State newState) {
+		}
+	}
 
 	static final class DelegatingConnectionObserver implements ConnectionObserver {
 
@@ -375,21 +418,25 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 				remoteAddress = channel.remoteAddress();
 			}
 
-			ConnectionObserver current = channel.attr(OWNER)
-			                                    .getAndSet(this);
+			// Only the request that configures the connection owns it (the first one, the one that makes the H2C upgrade,
+			// or the one that continues as HTTP/1.1), once the connection is configured, the streams do not own it
+			ConnectionObserver current = channel.attr(OWNER).get();
+			if (!(current instanceof SlotOwner)) {
+				current = channel.attr(OWNER).getAndSet(this);
 
-			if (current instanceof PendingConnectionObserver) {
-				PendingConnectionObserver pending = (PendingConnectionObserver) current;
-				PendingConnectionObserver.Pending p;
+				if (current instanceof PendingConnectionObserver) {
+					PendingConnectionObserver pending = (PendingConnectionObserver) current;
+					PendingConnectionObserver.Pending p;
 
-				while ((p = pending.pendingQueue.poll()) != null) {
-					if (p.error != null) {
-						onUncaughtException(p.connection, p.error);
+					while ((p = pending.pendingQueue.poll()) != null) {
+						if (p.error != null) {
+							onUncaughtException(p.connection, p.error);
+						}
+						else if (p.state != null) {
+							onStateChange(p.connection, p.state);
+						}
 					}
-					else if (p.state != null) {
-						onStateChange(p.connection, p.state);
 					}
-				}
 			}
 
 			if (notHttp2()) {
@@ -417,6 +464,8 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 			if (getChannelContext(channel) != null) {
 				setChannelContext(channel, null);
 			}
+			// The connection is held by Http2Pool, the parent pool must not keep the request that opened it reachable
+			detachOwner(channel);
 			http2StreamChannelBootstrap(channel).open().addListener(this);
 		}
 
@@ -443,6 +492,26 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 			}
 
 			obs.onStateChange(connection, newState);
+
+			if (newState == CONFIGURED) {
+				// The request that opened the connection received the connection events, once the connection is
+				// configured as HTTP/2, it must not keep this request reachable.
+				// H2C upgrade waits for UPGRADE_SUCCESSFUL, HTTP/1.1 stays owned by the request.
+				Http2Pool.Slot slot = http2PooledRef(pooledRef).slot;
+				if (slot.http2MultiplexHandlerCtx() != null) {
+					releaseOwnership(connection.channel(), OWNER, this, slot);
+				}
+			}
+			else if (newState == UPGRADE_SUCCESSFUL) {
+				// The H2C upgrade is done, the connection is configured and held by Http2Pool,
+				// it must not keep this request reachable
+				Channel channel = connection.channel();
+				releaseOwnership(channel, OWNER, this, http2PooledRef(pooledRef).slot);
+				if (getChannelContext(channel) != null) {
+					setChannelContext(channel, null);
+				}
+				detachOwner(channel);
+			}
 		}
 
 		static void installConnectionLivenessCheckListener(Channel channel, Http2Pool.Slot slot, Http2Pool http2Pool) {
@@ -707,13 +776,8 @@ final class Http2ConnectionProvider extends PooledConnectionProvider<Connection>
 
 			@Override
 			public boolean test(Connection connection, ConnectionMetadata meta) {
-				ConnectionObserver owner = connection.channel().attr(OWNER).get();
-				boolean isNotHttp2 = true;
-				if (owner instanceof DisposableAcquire) {
-					Http2Pool.Http2PooledRef http2PooledRef = http2PooledRef(((DisposableAcquire) owner).pooledRef);
-					ChannelHandlerContext frameCodec = http2PooledRef.slot.http2FrameCodecCtx();
-					isNotHttp2 = frameCodec == null;
-				}
+				Http2Pool.Slot slot = slot(connection.channel().attr(OWNER).get());
+				boolean isNotHttp2 = slot == null || slot.http2FrameCodecCtx() == null;
 				// This predicate replaces the parent provider's built-in liveness check, so it must carry
 				// it: an HTTP/1.1 connection that is no longer active or persistent has to be evicted
 				// regardless of idle time. HTTP/2 connections are owned by Http2Pool, hence the isNotHttp2

@@ -416,6 +416,21 @@ public abstract class PooledConnectionProvider<T extends Connection> implements 
 		return false;
 	}
 
+	/**
+	 * Detaches the acquirer from a connection that is held by another pool after it was acquired from this provider
+	 * (e.g. a pool that multiplexes streams over the connection). The connection stays acquired and is still
+	 * invalidated when it closes, but the {@link Context}, the subscriber and the observer of the acquirer are
+	 * no longer reachable from the channel. After this call, the {@link Context} of the connection is empty
+	 * and the connection events are not propagated to the observer of the acquirer.
+	 * <p><strong>Note:</strong> This method is for internal use only.
+	 *
+	 * @param channel the channel of a connection acquired from this provider
+	 * @since 1.3.11
+	 */
+	protected static void detachOwner(Channel channel) {
+		DefaultPooledConnectionProvider.DetachedOwner.detach(channel);
+	}
+
 	protected static void logPoolState(Channel channel, InstrumentedPool<? extends Connection> pool, String msg) {
 		logPoolState(channel, pool, msg, null);
 	}
