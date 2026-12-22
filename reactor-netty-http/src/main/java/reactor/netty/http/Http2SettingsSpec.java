@@ -57,6 +57,7 @@ public final class Http2SettingsSpec {
 		/**
 		 * Sets the {@code SETTINGS_MAX_CONCURRENT_STREAMS} value.
 		 * The default {@code maxConcurrentStreams} is {@link Http2CodecUtil#SMALLEST_MAX_CONCURRENT_STREAMS}.
+		 * This replaces any previously configured {@link #maxConcurrentStreamsSupplier(LongSupplier) supplier}.
 		 *
 		 * @param maxConcurrentStreams the {@code SETTINGS_MAX_CONCURRENT_STREAMS} value
 		 * @return {@code this}
@@ -67,7 +68,7 @@ public final class Http2SettingsSpec {
 		 * Sets a supplier for the {@code SETTINGS_MAX_CONCURRENT_STREAMS} value. When used with a server, the
 		 * supplier is evaluated as the server configures the HTTP/2 pipeline for a newly accepted connection.
 		 * This allows the setting to change for new connections without rebinding the server. Existing connections
-		 * are not updated.
+		 * are not updated. This replaces any previously configured {@link #maxConcurrentStreams(long) fixed value}.
 		 *
 		 * <p>The supplier must return a valid {@code SETTINGS_MAX_CONCURRENT_STREAMS} value and should return
 		 * promptly because it can be called while an HTTP/2 connection is being initialized.
@@ -267,11 +268,12 @@ public final class Http2SettingsSpec {
 	}
 
 	/**
-	 * Returns the configured {@code SETTINGS_MAX_CONCURRENT_STREAMS} value or
+	 * Returns the supplied or configured {@code SETTINGS_MAX_CONCURRENT_STREAMS} value, or
 	 * the default {@link Http2CodecUtil#SMALLEST_MAX_CONCURRENT_STREAMS}.
+	 * If a {@link Builder#maxConcurrentStreamsSupplier(LongSupplier) supplier} is configured, it is evaluated
+	 * on every call. The returned value is capped by {@link #maxStreams()} when configured.
 	 *
-	 * @return the configured {@code SETTINGS_MAX_CONCURRENT_STREAMS} value or
-	 * the default {@link Http2CodecUtil#SMALLEST_MAX_CONCURRENT_STREAMS}
+	 * @return the effective {@code SETTINGS_MAX_CONCURRENT_STREAMS} value
 	 */
 	public Long maxConcurrentStreams() {
 		long value = maxConcurrentStreamsSupplier != null ? maxConcurrentStreamsSupplier.getAsLong() : maxConcurrentStreams;

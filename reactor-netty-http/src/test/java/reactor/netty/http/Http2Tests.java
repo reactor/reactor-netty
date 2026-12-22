@@ -1069,23 +1069,25 @@ class Http2Tests extends BaseHttpTest {
 				client -> client.protocol(clientProtocols));
 	}
 
-	@Test
+	@ParameterizedTest
+	@MethodSource("h2CompatibleCombinations")
 	@SuppressWarnings("deprecation")
-	void testMaxConcurrentStreamsSupplierH2() throws Exception {
+	void testMaxConcurrentStreamsSupplierH2(HttpProtocol[] serverProtocols, HttpProtocol[] clientProtocols) throws Exception {
 		Http2SslContextSpec serverCtx = Http2SslContextSpec.forServer(ssc.toTempCertChainPem(), ssc.toTempPrivateKeyPem());
 		Http2SslContextSpec clientCtx =
 				Http2SslContextSpec.forClient()
 				                   .configure(builder -> builder.trustManager(InsecureTrustManagerFactory.INSTANCE));
 		doTestMaxConcurrentStreamsSupplier(
-				server -> server.protocol(HttpProtocol.H2).secure(spec -> spec.sslContext(serverCtx)),
-				client -> client.protocol(HttpProtocol.H2).secure(spec -> spec.sslContext(clientCtx)));
+				server -> server.protocol(serverProtocols).secure(spec -> spec.sslContext(serverCtx)),
+				client -> client.protocol(clientProtocols).secure(spec -> spec.sslContext(clientCtx)));
 	}
 
-	@Test
-	void testMaxConcurrentStreamsSupplierH2C() {
+	@ParameterizedTest
+	@MethodSource("h2cCompatibleCombinations")
+	void testMaxConcurrentStreamsSupplierH2C(HttpProtocol[] serverProtocols, HttpProtocol[] clientProtocols) {
 		doTestMaxConcurrentStreamsSupplier(
-				server -> server.protocol(HttpProtocol.H2C),
-				client -> client.protocol(HttpProtocol.H2C));
+				server -> server.protocol(serverProtocols),
+				client -> client.protocol(clientProtocols));
 	}
 
 	private void doTestMaxConcurrentStreamsSupplier(
@@ -1099,19 +1101,47 @@ class Http2Tests extends BaseHttpTest {
 				                .handle((req, res) -> res.sendString(Mono.just("testMaxConcurrentStreamsSupplier"))))
 				        .bindNow();
 
-		for (long expected = 1; expected <= 2; expected++) {
-			HttpClient client = clientCustomizer.apply(createClientNewConnection(disposableServer.port()));
-			client.get()
-			      .uri("/")
-			      .responseContent()
-			      .aggregate()
-			      .asString()
-			      .as(StepVerifier::create)
-			      .expectNext("testMaxConcurrentStreamsSupplier")
-			      .expectComplete()
-			      .verify(Duration.ofSeconds(30));
-			assertThat(maxConcurrentStreams).hasValue(expected);
+		assertThat(maxConcurrentStreams).hasValue(0);
+		ConnectionProvider provider = ConnectionProvider.create("testMaxConcurrentStreamsSupplier", 1);
+		try {
+			AtomicReference<Channel> parentChannel = new AtomicReference<>();
+			HttpClient client = clientCustomizer.apply(createClient(provider, () -> disposableServer.address()))
+			        .doOnResponse((res, conn) -> {
+			            Channel channel = conn.channel().parent();
+			            if (!parentChannel.compareAndSet(null, channel)) {
+			                assertThat(channel).isSameAs(parentChannel.get());
+			            }
+			        });
+
+			checkMaxConcurrentStreams(client, 1);
+			assertThat(maxConcurrentStreams).hasValue(1);
+
+			checkMaxConcurrentStreams(clientCustomizer.apply(createClientNewConnection(disposableServer.port())), 2);
+			assertThat(maxConcurrentStreams).hasValue(2);
+
+			checkMaxConcurrentStreams(client, 1);
+			assertThat(maxConcurrentStreams).hasValue(2);
 		}
+		finally {
+			provider.disposeLater().block(Duration.ofSeconds(5));
+		}
+	}
+
+	private void checkMaxConcurrentStreams(HttpClient client, int expected) {
+		client.doOnResponse((res, conn) -> {
+			        Http2FrameCodec codec = conn.channel().parent().pipeline().get(Http2FrameCodec.class);
+			        assertThat(codec).isNotNull();
+			        assertThat(codec.connection().local().maxActiveStreams()).isEqualTo(expected);
+		        })
+		      .get()
+		      .uri("/")
+		      .responseContent()
+		      .aggregate()
+		      .asString()
+		      .as(StepVerifier::create)
+		      .expectNext("testMaxConcurrentStreamsSupplier")
+		      .expectComplete()
+		      .verify(Duration.ofSeconds(30));
 	}
 
 	@SuppressWarnings("FutureReturnValueIgnored")
