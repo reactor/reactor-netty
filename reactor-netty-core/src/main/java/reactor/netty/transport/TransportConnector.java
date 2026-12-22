@@ -306,7 +306,12 @@ public final class TransportConnector {
 			Supplier<? extends SocketAddress> bindAddress = config.bindAddress();
 			if (!resolver.isSupported(remoteAddress) || resolver.isResolved(remoteAddress)) {
 				MonoChannelPromise monoChannelPromise = new MonoChannelPromise(channel);
-				doConnect(selectedAddresses(config, remoteAddress, Collections.singletonList(remoteAddress)), bindAddress, monoChannelPromise, 0);
+				try {
+					doConnect(selectedAddresses(config, remoteAddress, Collections.singletonList(remoteAddress)), bindAddress, monoChannelPromise, 0);
+				}
+				catch (Throwable t) {
+					monoChannelPromise.tryFailure(t);
+				}
 				return monoChannelPromise;
 			}
 
@@ -357,7 +362,12 @@ public final class TransportConnector {
 				}
 				else {
 					MonoChannelPromise monoChannelPromise = new MonoChannelPromise(channel);
-					doConnect(selectedAddresses(config, remoteAddress, resolveFuture.getNow()), bindAddress, monoChannelPromise, 0);
+					try {
+						doConnect(selectedAddresses(config, remoteAddress, resolveFuture.getNow()), bindAddress, monoChannelPromise, 0);
+					}
+					catch (Throwable t) {
+						monoChannelPromise.tryFailure(t);
+					}
 					return monoChannelPromise;
 				}
 			}
