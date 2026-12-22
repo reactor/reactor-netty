@@ -212,6 +212,17 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 		       });
 	}
 
+	static Http2Pool.@Nullable Slot slot(@Nullable ConnectionObserver owner) {
+		if (owner instanceof DisposableAcquire) {
+			PooledRef<Connection> pooledRef = ((DisposableAcquire) owner).pooledRef;
+			return pooledRef != null ? Http2ConnectionProvider.http2PooledRef(pooledRef).slot : null;
+		}
+		if (owner instanceof Http2ConnectionProvider.SlotOwner) {
+			return ((Http2ConnectionProvider.SlotOwner) owner).slot;
+		}
+		return null;
+	}
+
 	static final String CONNECTION_PROVIDER_NAME = "http3";
 	static final String NAME_SEPARATOR = ".";
 
@@ -367,24 +378,35 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 				remoteAddress = channel.remoteAddress();
 			}
 
-			ConnectionObserver current = channel.attr(OWNER).getAndSet(this);
+			// Only the request that configures the connection owns it, once the connection is configured,
+			// the streams do not own it
+			ConnectionObserver current = channel.attr(OWNER).get();
+			if (!(current instanceof Http2ConnectionProvider.SlotOwner)) {
+				current = channel.attr(OWNER).getAndSet(this);
 
-			if (current instanceof PendingConnectionObserver) {
-				PendingConnectionObserver pending = (PendingConnectionObserver) current;
-				PendingConnectionObserver.Pending p;
+				if (current instanceof PendingConnectionObserver) {
+					PendingConnectionObserver pending = (PendingConnectionObserver) current;
+					PendingConnectionObserver.Pending p;
 
-				while ((p = pending.pendingQueue.poll()) != null) {
-					if (p.error != null) {
-						onUncaughtException(p.connection, p.error);
+					while ((p = pending.pendingQueue.poll()) != null) {
+						if (p.error != null) {
+							onUncaughtException(p.connection, p.error);
+						}
+						else if (p.state != null) {
+							onStateChange(p.connection, p.state);
+						}
 					}
-					else if (p.state != null) {
-						onStateChange(p.connection, p.state);
 					}
-				}
 			}
 
 			if (getChannelContext(channel) != null) {
 				setChannelContext(channel, null);
+			}
+			// The connection is configured and held by Http3Pool, it must not keep the request that opened it reachable
+			Http2ConnectionProvider.releaseOwnership(channel, OWNER, this, http2PooledRef(pooledRef).slot);
+			Channel parent = channel.parent();
+			if (parent != null) {
+				detachOwner(parent);
 			}
 
 			QuicStreamChannelBootstrap bootstrap =
@@ -663,7 +685,9 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 			static final AtomicIntegerFieldUpdater<Http3MaxStreamsHandler> CONFIGURED_UPDATER =
 					AtomicIntegerFieldUpdater.newUpdater(Http3MaxStreamsHandler.class, "configured");
 
-			final MonoSink<Connection> sink;
+			// The handler lives as long as the connection, the sink is released once it is terminated,
+			// so that the connection does not keep the request that opened it reachable
+			@Nullable MonoSink<Connection> sink;
 
 			Http3MaxStreamsHandler(MonoSink<Connection> sink) {
 				this.sink = sink;
@@ -672,7 +696,7 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 			@Override
 			public void channelInactive(ChannelHandlerContext ctx) {
 				if (CONFIGURED_UPDATER.compareAndSet(this, 0, 1)) {
-					sink.error(new IOException("Connection closed before receiving MAX_STREAMS limit"));
+					takeSink().error(new IOException("Connection closed before receiving MAX_STREAMS limit"));
 				}
 				ctx.fireChannelInactive();
 			}
@@ -680,7 +704,7 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 			@Override
 			public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
 				if (CONFIGURED_UPDATER.compareAndSet(this, 0, 1)) {
-					sink.error(cause);
+					takeSink().error(cause);
 				}
 				ctx.fireExceptionCaught(cause);
 			}
@@ -695,19 +719,16 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 				if (evt instanceof QuicStreamLimitChangedEvent) {
 					if (CONFIGURED_UPDATER.compareAndSet(this, 0, 1)) {
 						// Wait to receive the first max stream limit from the server, only then emit the Connection
-						sink.success(Connection.from(ctx.channel()));
+						takeSink().success(Connection.from(ctx.channel()));
 					}
 					else {
 						ConnectionObserver owner = ctx.channel().attr(Http3ConnectionProvider.OWNER).get();
-						if (owner instanceof Http3ConnectionProvider.DisposableAcquire) {
-							Http3ConnectionProvider.DisposableAcquire da = (Http3ConnectionProvider.DisposableAcquire) owner;
-							if (da.pooledRef != null) {
-								Http2Pool.Http2PooledRef ref = Http2ConnectionProvider.http2PooledRef(da.pooledRef);
-								ref.slot.updateMaxConcurrentStreams(0);
-								if (log.isDebugEnabled()) {
-									log.debug(format(ctx.channel(),
-											"Received QuicStreamLimitChangedEvent, updated max streams to [{}]"), ref.slot.maxConcurrentStreams);
-								}
+						Http2Pool.Slot slot = Http3ConnectionProvider.slot(owner);
+						if (slot != null) {
+							slot.updateMaxConcurrentStreams(0);
+							if (log.isDebugEnabled()) {
+								log.debug(format(ctx.channel(),
+										"Received QuicStreamLimitChangedEvent, updated max streams to [{}]"), slot.maxConcurrentStreams);
 							}
 						}
 						else if (log.isDebugEnabled()) {
@@ -718,6 +739,15 @@ final class Http3ConnectionProvider extends PooledConnectionProvider<Connection>
 					}
 				}
 				ctx.fireUserEventTriggered(evt);
+			}
+
+			/**
+			 * Must be invoked only once, after {@code CONFIGURED_UPDATER} is set.
+			 */
+			MonoSink<Connection> takeSink() {
+				MonoSink<Connection> sink = requireNonNull(this.sink);
+				this.sink = null;
+				return sink;
 			}
 		}
 	}

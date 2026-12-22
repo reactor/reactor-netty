@@ -964,9 +964,11 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 		final boolean acceptGzip;
 		final int maxDecompressionBufferSize;
 		final @Nullable ChannelMetricsRecorder metricsRecorder;
-		final @Nullable ConnectionObserver observer;
+		// Http2MultiplexHandler keeps the upgrade stream handler as long as the connection is open,
+		// the request is released once the upgrade stream is initialized
+		@Nullable ConnectionObserver observer;
 		final ChannelOperations.OnSetup opsFactory;
-		final Http2ConnectionProvider.@Nullable DisposableAcquire owner;
+		Http2ConnectionProvider.@Nullable DisposableAcquire owner;
 		final long responseTimeoutMillis;
 		final @Nullable SocketAddress proxyAddress;
 		final SocketAddress remoteAddress;
@@ -1017,6 +1019,10 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 
 		@Override
 		protected void initChannel(Channel ch) {
+			ConnectionObserver observer = this.observer;
+			Http2ConnectionProvider.DisposableAcquire owner = this.owner;
+			this.observer = null;
+			this.owner = null;
 			if (observer != null && opsFactory != null && owner != null) {
 				Http2ConnectionProvider.registerClose(ch, owner);
 				if (!owner.currentContext().isEmpty()) {
@@ -1070,14 +1076,12 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 			if (msg instanceof Http2SettingsFrame) {
 				Long maxConcurrentStreams = ((Http2SettingsFrame) msg).settings().maxConcurrentStreams();
 				if (maxConcurrentStreams != null) {
-					ConnectionObserver owner = ctx.channel().attr(Http2ConnectionProvider.OWNER).get();
-					if (owner instanceof Http2ConnectionProvider.DisposableAcquire) {
-						Http2Pool.Http2PooledRef ref =
-								Http2ConnectionProvider.http2PooledRef(((Http2ConnectionProvider.DisposableAcquire) owner).pooledRef);
-						ref.slot.updateMaxConcurrentStreams(maxConcurrentStreams);
+					Http2Pool.Slot slot = Http2ConnectionProvider.slot(ctx.channel().attr(Http2ConnectionProvider.OWNER).get());
+					if (slot != null) {
+						slot.updateMaxConcurrentStreams(maxConcurrentStreams);
 						if (log.isDebugEnabled()) {
 							log.debug(format(ctx.channel(),
-									"Received SETTINGS frame, updated maxConcurrentStreams to {}"), ref.slot.maxConcurrentStreams);
+									"Received SETTINGS frame, updated maxConcurrentStreams to {}"), slot.maxConcurrentStreams);
 						}
 					}
 				}
