@@ -8,6 +8,10 @@ import java.net.SocketAddress;
 import java.net.URI;
 import java.nio.charset.Charset;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -108,6 +112,32 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 	 */
 	public @Nullable String baseUrl() {
 		return baseUrl;
+	}
+
+	/**
+	 * Return the configured URI fragment to use for this request/response or null.
+	 *
+	 * @return the configured URI fragment to use for this request/response or null
+	 * @since 1.4.1
+	 */
+	public @Nullable String fragment() {
+		return fragment;
+	}
+
+	/**
+	 * Return the configured query parameters to use for this request/response or null.
+	 * <p>The returned {@link Map} is unmodifiable.
+	 *
+	 * @return the configured query parameters to use for this request/response or null
+	 * @since 1.4.1
+	 */
+	public @Nullable Map<String, List<String>> queryParams() {
+		if (queryParams == null) {
+			return null;
+		}
+		Map<String, List<String>> result = new LinkedHashMap<>(queryParams.size());
+		queryParams.forEach((name, values) -> result.put(name, Collections.unmodifiableList(new ArrayList<>(values))));
+		return Collections.unmodifiableMap(result);
 	}
 
 	@Override
@@ -341,6 +371,7 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 	@Nullable BiConsumer<? super HttpClientResponse, ? super Connection> doOnResponse;
 	@Nullable BiConsumer<? super HttpClientResponse, ? super Throwable> doOnResponseError;
 	@Nullable BiPredicate<HttpClientRequest, HttpClientResponse> followRedirectPredicate;
+	@Nullable String fragment;
 	HttpHeaders headers;
 	@Nullable Http2SettingsSpec http2Settings;
 	@Nullable Http3SettingsSpec http3Settings;
@@ -350,6 +381,7 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 	int _protocols;
 	@Nullable BiConsumer<HttpHeaders, HttpClientRequest> redirectRequestBiConsumer;
 	@Nullable Consumer<HttpClientRequest> redirectRequestConsumer;
+	@Nullable Map<String, List<String>> queryParams;
 	@Nullable Duration responseTimeout;
 	boolean retryDisabled;
 	@Nullable SslProvider sslProvider;
@@ -396,6 +428,7 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 		this.doOnResponse = parent.doOnResponse;
 		this.doOnResponseError = parent.doOnResponseError;
 		this.followRedirectPredicate = parent.followRedirectPredicate;
+		this.fragment = parent.fragment;
 		this.headers = parent.headers;
 		this.http2Settings = parent.http2Settings;
 		this.http3Settings = parent.http3Settings;
@@ -403,6 +436,7 @@ public final class HttpClientConfig extends ClientTransportConfig<HttpClientConf
 		this.method = parent.method;
 		this.protocols = parent.protocols;
 		this._protocols = parent._protocols;
+		this.queryParams = parent.queryParams;
 		this.redirectRequestBiConsumer = parent.redirectRequestBiConsumer;
 		this.redirectRequestConsumer = parent.redirectRequestConsumer;
 		this.responseTimeout = parent.responseTimeout;
