@@ -120,6 +120,18 @@ class ConnectionInfoTests extends BaseHttpTest {
 				});
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {DEFAULT_HOST_NAME, "[::1]"})
+	void hostHeaderEmptyPort(String host) {
+		testClientRequest(
+				clientRequestHeaders -> clientRequestHeaders.set(HttpHeaderNames.HOST, host + ":"),
+				serverRequest -> {
+					Assertions.assertThat(serverRequest.hostName()).isEqualTo(host);
+					int port = serverRequest.scheme().equals("https") ? DEFAULT_HTTPS_PORT : DEFAULT_HTTP_PORT;
+					Assertions.assertThat(serverRequest.hostPort()).isEqualTo(port);
+				});
+	}
+
 	@Test
 	void hostHeaderNoForwardedHeaders() {
 		testClientRequest(
