@@ -60,7 +60,10 @@ public final class ConnectionInfo {
 				int portIndex = header.charAt(0) == '[' ? header.indexOf(':', header.indexOf(']')) : header.indexOf(':');
 				if (portIndex != -1) {
 					hostName = header.substring(0, portIndex);
-					hostPort = Integer.parseInt(header.substring(portIndex + 1));
+					// the port can be empty, see https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3
+					if (portIndex + 1 < header.length()) {
+						hostPort = Integer.parseInt(header.substring(portIndex + 1));
+					}
 				}
 			}
 		}
