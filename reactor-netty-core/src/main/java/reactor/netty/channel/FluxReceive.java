@@ -108,6 +108,21 @@ final class FluxReceive extends Flux<Object> implements Subscription, Disposable
 
 	@Override
 	public void dispose() {
+		if (inboundDone && inboundError == null && receiver != null && !receiverFastpath && getPending() > 0) {
+			// The inbound completed gracefully (e.g. a WebSocket close frame) while received
+			// frames still wait for demand. Disposing here (the DISCONNECTING path) must not
+			// complete the receiver early and drop the queued frames: keep draining them as
+			// demand arrives, the completion follows once the queue is empty. A subscriber
+			// cancellation still cleans the queue.
+			// See https://github.com/reactor/reactor-netty/issues/4551
+			if (eventLoop.inEventLoop()) {
+				drainReceiver();
+			}
+			else {
+				eventLoop.execute(this::drainReceiver);
+			}
+			return;
+		}
 		doCancel(1);
 	}
 
