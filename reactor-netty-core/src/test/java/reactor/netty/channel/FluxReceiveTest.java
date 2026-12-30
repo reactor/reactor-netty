@@ -40,6 +40,46 @@ public class FluxReceiveTest {
 	}
 
 	/**
+	 * When inbound completes gracefully (e.g. a WebSocket close frame) while received frames still wait for
+	 * demand, disposing the operations (the DISCONNECTING path) must not complete the receiver early and drop
+	 * the queued frames: they are delivered as demand arrives, then the completion follows.
+	 * See https://github.com/reactor/reactor-netty/issues/4551
+	 */
+	@Test
+	void disposeAfterInboundCompleteDoesNotDropQueuedFrames() {
+		EmbeddedChannel channel = new EmbeddedChannel();
+		ChannelOperations<NettyInbound, NettyOutbound> operations =
+				new ChannelOperations<>(() -> channel, (connection, newState) -> {
+				});
+		FluxReceive receive = operations.inbound;
+
+		TestSubscriber<Object> subscriber = TestSubscriber.builder().initialRequest(1).build();
+		receive.subscribe(subscriber);
+
+		ByteBuf first = Unpooled.buffer().writeByte(1);
+		ByteBuf second = Unpooled.buffer().writeByte(2);
+		ByteBuf third = Unpooled.buffer().writeByte(3);
+		receive.onInboundNext(first);
+		receive.onInboundNext(second);
+		receive.onInboundNext(third);
+		assertThat(receive.getPending()).isEqualTo(2);
+
+		// graceful completion, then the disconnecting dispose that follows it
+		receive.onInboundComplete();
+		operations.dispose();
+
+		assertThat(subscriber.isTerminated()).as("receiver not completed before queued frames are delivered")
+				.isFalse();
+
+		subscriber.request(2);
+
+		subscriber.assertValueCount(3).assertComplete();
+		assertThat(first.refCnt()).isZero();
+		assertThat(second.refCnt()).isZero();
+		assertThat(third.refCnt()).isZero();
+	}
+
+	/**
 	 * Draining the inbound queue on cancellation must release every queued buffer, even when some of them have
 	 * already been released elsewhere. {@code cleanQueue} used to call {@code ReferenceCountUtil.release}, so the
 	 * first already-released buffer threw {@code IllegalReferenceCountException} out of the drain loop and the rest
